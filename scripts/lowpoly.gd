@@ -78,6 +78,54 @@ static func add(parent: Node3D, mesh: Mesh, pos: Vector3, material: Material, ro
 	return mi
 
 
+## A lumpy faceted asteroid: a coarse sphere pushed in and out by noise, each face slightly re-coloured.
+## The displacement depends only on the vertex direction, so seam duplicates stay welded.
+static func rock(radius: float, seed_val: int, base: Color, squash: Vector3 = Vector3(1.0, 0.85, 1.1), segments: int = 12) -> ArrayMesh:
+	var sm := SphereMesh.new()
+	sm.radius = radius
+	sm.height = radius * 2.0
+	sm.radial_segments = segments
+	sm.rings = maxi(4, segments / 2 + 1)
+	var arr: Array = sm.get_mesh_arrays()
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_val
+	noise.frequency = 0.8
+	for i in verts.size():
+		var n := verts[i].normalized()
+		var k := 1.0 + noise.get_noise_3dv(n * 1.7) * 0.42
+		verts[i] = n * radius * k * squash
+	arr[Mesh.ARRAY_VERTEX] = verts
+	var tmp := ArrayMesh.new()
+	tmp.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var faceted := flat(tmp)
+	var out_arr: Array = faceted.surface_get_arrays(0)
+	var fv: PackedVector3Array = out_arr[Mesh.ARRAY_VERTEX]
+	var cols := PackedColorArray()
+	cols.resize(fv.size())
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	for i in range(0, fv.size(), 3):
+		var c := base.darkened(rng.randf_range(0.0, 0.22))
+		if rng.randf() < 0.12:
+			c = base.darkened(0.45)  # a few darker "crater" faces
+		cols[i] = c
+		cols[i + 1] = c
+		cols[i + 2] = c
+	out_arr[Mesh.ARRAY_COLOR] = cols
+	var res := ArrayMesh.new()
+	res.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out_arr)
+	return res
+
+
+static func vcol_mat(rough: float = 0.9, metal: float = 0.1) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = rough
+	m.metallic = metal
+	return m
+
+
 ## Boxes are already flat-shaded, so they skip the conversion.
 static func box(parent: Node3D, size: Vector3, pos: Vector3, material: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var bm := BoxMesh.new()

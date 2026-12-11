@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LAST VECTOR · Научный терминал</title>
+<style>
+:root {
+  --bg: #03050a; --panel: #0a1320; --panel2: #0f1b2c; --line: #1d3550;
+  --text: #dbeeff; --dim: #8aa3bd; --accent: #40d1ff; --alarm: #ff5250;
+  --ok: #4dff99; --gold: #ffbf4d; --a: #ffad6b; --b: #e0d1ad;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { background-image: linear-gradient(rgba(64,209,255,.035) 1px, transparent 1px),
+  linear-gradient(90deg, rgba(64,209,255,.035) 1px, transparent 1px); background-size: 28px 28px;
+  padding-bottom: 150px; }
+header { padding: 16px 16px 8px; max-width: 820px; margin: 0 auto; }
+.kicker { color: var(--dim); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
+h1 { margin: 2px 0 0; font-size: 30px; letter-spacing: .06em; color: var(--accent); }
+h1 small { font-size: 15px; color: var(--text); letter-spacing: .02em; font-weight: 500; }
+nav { position: sticky; top: 0; z-index: 5; background: rgba(3,5,10,.94); backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line); }
+nav .tabs { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; max-width: 820px; margin: 0 auto;
+  scrollbar-width: none; }
+nav button { flex: none; background: var(--panel); color: var(--dim); border: 1px solid var(--line);
+  padding: 7px 12px; border-radius: 6px; font: inherit; font-size: 14px; cursor: pointer; }
+nav button.on { color: #001018; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+main { max-width: 820px; margin: 0 auto; padding: 8px 12px; }
+section { display: none; }
+section.on { display: block; }
+.card { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--line);
+  border-radius: 10px; padding: 14px 16px; margin: 12px 0;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+.tag { display: inline-block; font-size: 11px; letter-spacing: .16em; font-weight: 700; padding: 2px 8px;
+  border-radius: 4px; margin-bottom: 6px; }
+.tag.t { background: rgba(64,209,255,.15); color: var(--accent); }
+.tag.p { background: rgba(77,255,153,.13); color: var(--ok); }
+.tag.w { background: rgba(255,82,80,.14); color: var(--alarm); }
+h2 { font-size: 22px; margin: 10px 0 2px; letter-spacing: .03em; }
+h3 { font-size: 17px; margin: 4px 0 6px; color: var(--accent); }
+p { margin: 6px 0; }
+.dim { color: var(--dim); font-size: 14px; }
+.f { font-family: var(--mono); background: rgba(64,209,255,.08); border: 1px solid rgba(64,209,255,.25);
+  padding: 8px 12px; border-radius: 6px; margin: 8px 0; font-size: 17px; color: #fff; overflow-x: auto; }
+.f b { color: var(--gold); font-weight: 600; }
+code, .n { font-family: var(--mono); color: #fff; }
+ol, ul { padding-left: 22px; margin: 6px 0; }
+li { margin: 3px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); }
+th { color: var(--dim); font-weight: 500; font-size: 13px; }
+canvas { width: 100%; display: block; border-radius: 8px; background: #01070d; border: 1px solid var(--line); }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.row label { color: var(--dim); font-size: 14px; }
+input[type=range] { flex: 1; min-width: 160px; accent-color: var(--accent); }
+select, .jr input { background: #01070d; color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 8px; font: inherit; }
+.big { font-family: var(--mono); font-size: 20px; color: var(--gold); }
+.spec { margin: 10px 0 4px; }
+.spec .name { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.spec .name b { font-size: 17px; }
+.spec .rho { font-family: var(--mono); color: var(--gold); }
+.mist li { color: #ffd2d1; }
+.btn { background: var(--panel); color: var(--text); border: 1px solid var(--accent); border-radius: 6px;
+  padding: 7px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+.jr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.jr div { display: flex; flex-direction: column; gap: 2px; }
+.jr span { color: var(--dim); font-size: 13px; }
+.jr input { width: 100%; font-family: var(--mono); }
+#calc { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: rgba(5,10,18,.97);
+  border-top: 1px solid var(--accent); padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
+#calc .in { max-width: 820px; margin: 0 auto; }
+#calc .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#calc .lbl { color: var(--accent); font-size: 12px; letter-spacing: .14em; font-weight: 700; }
+#res { font-family: var(--mono); font-size: 22px; color: var(--gold); text-align: right; min-height: 30px;
+  overflow-x: auto; white-space: nowrap; }
+#expr { width: 100%; font-family: var(--mono); font-size: 19px; padding: 8px 10px; border-radius: 6px;
+  border: 1px solid var(--line); background: #01070d; color: #fff; }
+#calc .keys { display: flex; gap: 5px; margin-top: 6px; overflow-x: auto; scrollbar-width: none; }
+#calc .keys button { flex: none; min-width: 42px; padding: 7px 9px; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; font: 15px var(--mono); cursor: pointer; }
+#calc .keys button.eq { background: var(--accent); color: #001018; font-weight: 700; }
+#hist { max-height: 0; overflow: auto; transition: max-height .2s; font-family: var(--mono); font-size: 14px; }
+#hist.open { max-height: 140px; margin-bottom: 6px; }
+#hist div { padding: 3px 4px; border-bottom: 1px solid var(--line); cursor: pointer; color: var(--dim); }
+#hist div b { color: var(--gold); font-weight: 500; }
+.ask { border-left: 3px solid var(--gold); padding-left: 10px; }
+@media (max-width: 520px) { h1 { font-size: 25px; } .jr { grid-template-columns: 1fr; } .f { font-size: 15px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="kicker">Кооперативная физическая миссия · роль: Учёный</div>
+  <h1>LAST VECTOR <small>· научный терминал</small></h1>
+</header>
+<nav><div class="tabs" id="tabs">
+  <button data-s="brief" class="on">Брифинг</button>
+  <button data-s="spec">1 · Спектры</button>
+  <button data-s="mass">2 · Масса</button>
+  <button data-s="mom">3 · Импульс</button>
+  <button data-s="hit">4 · Удар</button>
+  <button data-s="man">5 · Манёвр</button>
+  <button data-s="log">Журнал</button>
+</div></nav>
+
+<main>
+<!-- ===================================================== BRIEF -->
+<section id="brief" class="on">
+  <div class="card">
+    <span class="tag t">МИССИЯ</span>
+    <h2>Два астероида на сходящихся курсах</h2>
+    <p>Корабль «Тұлпар» на орбите. Астероиды <b style="color:var(--a)">A</b> и <b style="color:var(--b)">B</b> скоро столкнутся. Удар будет неупругим: они слипнутся в один обломок. Куда он полетит? Если на корабль — нужно успеть уйти с курса.</p>
+    <p><b>Вы — Учёный.</b> Окна, радара и сканера у вас нет: всё видит <b>Пилот</b>. Зато у вас вся физика: атлас спектров, формулы, визуализации и калькулятор (внизу экрана). Спрашивайте, считайте, диктуйте ответы.</p>
+  </div>
+  <div class="card">
+    <span class="tag p">ПЛАН · 4 СЦЕНЫ</span>
+    <table>
+      <tr><th>Сцена</th><th>Спросите у Пилота</th><th>Вы считаете</th></tr>
+      <tr><td>1 · Анализ</td><td>диаметр A и B, сколько линий в спектре и где они</td><td>материал → ρ → V → <b>m</b> (в тоннах)</td></tr>
+      <tr><td>2 · Импульс</td><td>скорости и курсы A и B</td><td><b>p<sub>x</sub>, p<sub>y</sub></b> системы</td></tr>
+      <tr><td>3 · Траектория</td><td>—</td><td>скорость обломка <b>v<sub>x</sub>, v<sub>y</sub></b></td></tr>
+      <tr><td>4 · Манёвр</td><td>сколько секунд осталось, сколько топлива</td><td><b>курс тяги</b> и <b>Δv</b></td></tr>
+    </table>
+  </div>
+  <div class="card">
+    <span class="tag w">ПРАВИЛА</span>
+    <ul>
+      <li>Каждая ошибка — минус 15 секунд: астероиды не ждут, пока датчики перекалибруются.</li>
+      <li>Массы — в <b>тоннах</b>, импульс — в <b>т·м/с</b>, скорости — в <b>м/с</b>.</li>
+      <li>Курс отсчитывают как в математике: <b>0° — вправо (→)</b>, <b>90° — вверх (↑)</b>, против часовой стрелки.</li>
+      <li>Записывайте числа в <b>Журнал</b> — они пригодятся в следующих сценах.</li>
+    </ul>
+    <p class="dim">В каждом разделе: ТЕОРИЯ — что происходит и почему, ПРАКТИКА — порядок действий и пример с другими числами.</p>
+  </div>
+</section>
+
+<!-- ===================================================== SPECTRA -->
+<section id="spec">
+  <div class="card">
+    <span class="tag t">ТЕОРИЯ</span>
+    <h2>Как узнать материал по спектру</h2>
+    <p>Сканер освещает астероид и раскладывает отражённый свет по длинам волн — от фиолетового (400 нм) до красного (700 нм). Разные вещества дают яркие линии в разных местах. Это как отпечаток пальца: по положению линий узнают материал, а по материалу — <b>плотность ρ</b>.</p>
+    <p class="dim">нм — нанометр, миллиардная доля метра. Сигнатуры в игре упрощены, а плотности — как в справочнике.</p>
+  </div>
+  <div class="card">
+    <span class="tag p">АТЛАС СИГНАТУР</span>
+    <div id="atlas"></div>
+  </div>
+  <div class="card">
+    <span class="tag p">ПРАКТИКА</span>
+    <ol class="ask">
+      <li>Спросите Пилота: <i>«Сколько линий в спектре A?»</i></li>
+      <li>Потом: <i>«Где они по шкале? Около какого числа?»</i></li>
+      <li>Найдите в атласе совпадение. Осторожно: у камня и железокаменной породы две линии одинаковые — смотрите на третью!</li>
+      <li>Запишите плотность в Журнал. Повторите для B.</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ===================================================== MASS -->
+<section id="mass">
+  <div class="card">
+    <span class="tag t">ТЕОРИЯ</span>
+    <h2>Масса астероида</h2>
+    <p>Астероид считаем шаром. Его объём зависит от радиуса <b>в кубе</b>: если радиус больше в 2 раза, объём больше в 2³ = 8 раз.</p>
+    <div class="f">V = <b>4/3</b> · π · r³ &nbsp;&nbsp; где r = d / 2</div>
+    <p>Масса — это плотность, умноженная на объём:</p>
+    <div class="f">m = ρ · V &nbsp;&nbsp; [кг/м³ · м³ = кг] &nbsp;&nbsp; 1 т = 1000 кг</div>
+  </div>
+  <div class="card">
+    <span class="tag t">ВИЗУАЛИЗАЦИЯ</span>
+    <canvas id="sphere" height="290"></canvas>
+    <div class="row"><label>Радиус r</label><input type="range" id="sr" min="1" max="8" step="0.5" value="3"><span class="n" id="srv"></span></div>
+    <div class="row"><label>Материал</label><select id="smat"></select></div>
+    <p id="sout" class="big"></p>
+    <p class="dim">Демо-модель до r = 8 м. Реальные астероиды считайте калькулятором.</p>
+  </div>
+  <div class="card">
+    <span class="tag p">ПРАКТИКА</span>
+    <ol>
+      <li>Диаметр d от Пилота → радиус <b>r = d / 2</b>.</li>
+      <li>Объём: <code>4/3*π*r^3</code> (кнопка «V шара» в калькуляторе).</li>
+      <li>Масса в кг: <code>ρ * V</code>. В тоннах: разделите на 1000.</li>
+      <li>Продиктуйте Пилоту обе массы в тоннах.</li>
+    </ol>
+    <h3>Пример (другие числа)</h3>
+    <p>Ледяной астероид, d = 12 м: r = 6 м; V = 4/3 · π · 6³ ≈ 904,8 м³; m = 900 · 904,8 ≈ 814 300 кг ≈ <b>814 т</b>.</p>
+    <span class="tag w">ЧАСТЫЕ ОШИБКИ</span>
+    <ul class="mist">
+      <li>Подставили диаметр вместо радиуса — масса в 8 раз больше.</li>
+      <li>Забыли перевести кг в тонны — ответ в 1000 раз больше.</li>
+      <li>Забыли 4/3 или π.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ===================================================== MOMENTUM -->
+<section id="mom">
+  <div class="card">
+    <span class="tag t">ТЕОРИЯ</span>
+    <h2>Импульс — это вектор</h2>
+    <p>Импульс тела — масса, умноженная на скорость. У него есть направление, как у скорости, поэтому импульсы складывают <b>по осям</b>, а не просто числами.</p>
+    <div class="f">p = m · v &nbsp;&nbsp;&nbsp; p<sub>x</sub> = m · v<sub>x</sub>, &nbsp; p<sub>y</sub> = m · v<sub>y</sub></div>
+    <p>Тело на курсе 0° летит вдоль оси x: v<sub>x</sub> = v, v<sub>y</sub> = 0. На курсе 90° — вдоль оси y: v<sub>x</sub> = 0, v<sub>y</sub> = v.</p>
+    <div class="f">p<sub>x</sub> = m<sub>A</sub>·v<sub>Ax</sub> + m<sub>B</sub>·v<sub>Bx</sub> &nbsp;&nbsp; p<sub>y</sub> = m<sub>A</sub>·v<sub>Ay</sub> + m<sub>B</sub>·v<sub>By</sub></div>
+  </div>
+  <div class="card">
+    <span class="tag t">ВЕКТОРНАЯ ДОСКА</span>
+    <canvas id="vec" height="300"></canvas>
+    <div class="row"><label>Тело 1 (→): m</label><input type="range" id="vm1" min="1" max="10" step="1" value="7"><span class="n" id="vm1v"></span></div>
+    <div class="row"><label>v</label><input type="range" id="vv1" min="1" max="10" step="1" value="9"><span class="n" id="vv1v"></span></div>
+    <div class="row"><label>Тело 2 (↑): m</label><input type="range" id="vm2" min="1" max="10" step="1" value="6"><span class="n" id="vm2v"></span></div>
+    <div class="row"><label>v</label><input type="range" id="vv2" min="1" max="10" step="1" value="8"><span class="n" id="vv2v"></span></div>
+    <p id="vout" class="big"></p>
+  </div>
+  <div class="card">
+    <span class="tag p">ПРАКТИКА</span>
+    <ol>
+      <li>Спросите у Пилота скорость и курс каждого астероида.</li>
+      <li>Разложите скорости по осям (курс 0° → только x, курс 90° → только y).</li>
+      <li>Сложите вклады по осям: отдельно p<sub>x</sub>, отдельно p<sub>y</sub>. Массы — в тоннах.</li>
+    </ol>
+    <h3>Пример (другие числа)</h3>
+    <p>Шайба 2 кг летит вправо со скоростью 5 м/с, шайба 3 кг — вверх, 4 м/с.<br>p<sub>x</sub> = 2·5 + 3·0 = <b>10</b> кг·м/с, &nbsp; p<sub>y</sub> = 2·0 + 3·4 = <b>12</b> кг·м/с.</p>
+    <span class="tag w">ЧАСТЫЕ ОШИБКИ</span>
+    <ul class="mist">
+      <li>Сложили все импульсы в одно число. Импульс тела, летящего вверх, не входит в p<sub>x</sub>.</li>
+      <li>Перепутали оси или скорости астероидов.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ===================================================== COLLISION -->
+<section id="hit">
+  <div class="card">
+    <span class="tag t">ТЕОРИЯ</span>
+    <h2>Абсолютно неупругий удар</h2>
+    <p>Тела сталкиваются и слипаются в одно. Скорости при этом не складываются. <b>Сохраняется импульс</b>: каким он был до удара, таким и останется у слипшегося обломка.</p>
+    <div class="f">(m<sub>A</sub> + m<sub>B</sub>) · v = p<sub>A</sub> + p<sub>B</sub></div>
+    <div class="f">v<sub>x</sub> = p<sub>x</sub> / (m<sub>A</sub> + m<sub>B</sub>) &nbsp;&nbsp; v<sub>y</sub> = p<sub>y</sub> / (m<sub>A</sub> + m<sub>B</sub>)</div>
+    <p>Направление полёта обломка: <b>tg θ = v<sub>y</sub> / v<sub>x</sub></b> (пригодится для манёвра).</p>
+  </div>
+  <div class="card">
+    <span class="tag t">ВИЗУАЛИЗАЦИЯ</span>
+    <canvas id="col" height="280"></canvas>
+    <div class="row"><label>Масса 1 (летит → 6 м/с)</label><input type="range" id="cm1" min="1" max="10" step="1" value="3"><span class="n" id="cm1v"></span></div>
+    <div class="row"><label>Масса 2 (летит ↑ 4 м/с)</label><input type="range" id="cm2" min="1" max="10" step="1" value="6"><span class="n" id="cm2v"></span></div>
+    <p id="cout" class="big"></p>
+    <p class="dim">Поменяйте массы: тяжёлое тело сильнее «тянет» общий курс в свою сторону.</p>
+  </div>
+  <div class="card">
+    <span class="tag p">ПРАКТИКА</span>
+    <ol>
+      <li>Возьмите p<sub>x</sub> и p<sub>y</sub> из сцены 2.</li>
+      <li>Сложите массы: m<sub>A</sub> + m<sub>B</sub>.</li>
+      <li>Поделите каждую проекцию импульса на общую массу.</li>
+    </ol>
+    <h3>Пример (шайбы из раздела 3)</h3>
+    <p>m = 2 + 3 = 5 кг; v<sub>x</sub> = 10 / 5 = <b>2</b> м/с; v<sub>y</sub> = 12 / 5 = <b>2,4</b> м/с.</p>
+    <span class="tag w">ЧАСТЫЕ ОШИБКИ</span>
+    <ul class="mist">
+      <li>Взяли среднее арифметическое скоростей — так было бы только при равных массах.</li>
+      <li>Поделили на массу одного астероида: после удара тело одно.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ===================================================== MANEUVER -->
+<section id="man">
+  <div class="card">
+    <span class="tag t">ТЕОРИЯ</span>
+    <h2>Манёвр уклонения</h2>
+    <p>Обломок летит прямо на корабль. Разгон вперёд или назад вдоль его курса не спасёт: корабль останется на той же линии. Уходить надо <b>вбок — перпендикулярно курсу обломка</b>.</p>
+    <div class="f">курс тяги = θ + 90° &nbsp;или&nbsp; θ − 90° &nbsp;&nbsp; (θ — курс обломка, tg θ = v<sub>y</sub>/v<sub>x</sub>)</div>
+    <p>За оставшееся время t корабль сместится вбок на s = Δv · t. Облако обломков — 60 м, значит:</p>
+    <div class="f">Δv ≥ <b>60 м / t</b></div>
+    <p>Чем раньше запустить двигатели, тем меньше нужен Δv. А топлива мало: запас Δv — 2,0 м/с (плюс бонусы из контейнеров).</p>
+  </div>
+  <div class="card">
+    <span class="tag t">ВИЗУАЛИЗАЦИЯ</span>
+    <canvas id="mancv" height="300"></canvas>
+    <div class="row"><label>Курс обломка θ</label><input type="range" id="mth" min="0" max="90" step="1" value="20"><span class="n" id="mthv"></span></div>
+    <div class="row"><label>Осталось t</label><input type="range" id="mt" min="10" max="40" step="1" value="40"><span class="n" id="mtv"></span></div>
+    <p id="mout" class="big"></p>
+  </div>
+  <div class="card">
+    <span class="tag p">ПРАКТИКА · 40 СЕКУНД!</span>
+    <ol>
+      <li>Курс обломка: в калькуляторе <code>atan(vy/vx)</code> — ответ в градусах.</li>
+      <li>Прибавьте 90° (или отнимите 90°; если вышло меньше 0, прибавьте 360°).</li>
+      <li>Спросите, сколько секунд осталось. Δv = 60 / t, с небольшим запасом.</li>
+      <li>Продиктуйте Пилоту курс и Δv — и сразу запуск!</li>
+    </ol>
+    <table>
+      <tr><th>Осталось t, с</th><td>40</td><td>35</td><td>30</td><td>25</td><td>20</td></tr>
+      <tr><th>Нужно Δv, м/с</th><td>1,5</td><td>1,71</td><td>2,0</td><td>2,4</td><td>3,0</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ===================================================== LOG -->
+<section id="log">
+  <div class="card">
+    <span class="tag p">БОРТОВОЙ ЖУРНАЛ УЧЁНОГО</span>
+    <p class="dim">Записи сохраняются в этом браузере.</p>
+    <div class="jr" id="jr"></div>
+    <div class="row"><button class="btn" id="jclear">Очистить журнал</button></div>
+  </div>
+</section>
+</main>
+
+<div id="calc"><div class="in">
+  <div id="hist"></div>
+  <div class="top"><span class="lbl" id="htoggle">КАЛЬКУЛЯТОР ▴</span><span id="res"></span></div>
+  <input id="expr" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="например: 4/3*π*10^3">
+  <div class="keys">
+    <button class="eq" data-k="=">=</button>
+    <button data-k="π">π</button><button data-k="^">^</button><button data-k="sqrt(">√</button>
+    <button data-k="(">(</button><button data-k=")">)</button>
+    <button data-k="*">×</button><button data-k="/">÷</button><button data-k="+">+</button><button data-k="-">−</button>
+    <button data-k="4/3*π*(  )^3">V шара</button><button data-k="atan(">atan</button>
+    <button data-k="ans">ans</button><button data-k="C">C</button>
+  </div>
+</div></div>
+
+<script>
+// ===== Data: must match scripts/mission.gd (the game's self-test checks these lines) =====
+const MATERIALS = [
+  { id: "ice", name: "Водяной лёд", rho: 900, lines: [460, 480, 650] },
+  { id: "carbon", name: "Углистая порода", rho: 2000, lines: [410, 580, 600] },
+  { id: "stone", name: "Силикатный камень", rho: 2500, lines: [430, 520, 590] },
+  { id: "stony_iron", name: "Железокаменная порода", rho: 5000, lines: [430, 520, 660] },
+  { id: "iron", name: "Железо-никель", rho: 7800, lines: [440, 530, 640, 670] },
+];
+
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d = 2) => Number(v).toLocaleString("ru-RU", { maximumFractionDigits: d });
+
+// ===== Tabs =====
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main section").forEach((s) => s.classList.toggle("on", s.id === b.dataset.s));
+  window.scrollTo({ top: 0 });
+  drawAll();
+}));
+
+// ===== Canvas helper: crisp drawing on phones =====
+function ctx2d(c) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth || 600, h = Number(c.getAttribute("height"));
+  c.style.height = h + "px";
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, w, h];
+}
+// Same colour formula as Spectrum.wl_color() in the game
+function wlColor(w) {
+  let r = 0, g = 0, b = 0;
+  if (w < 440) { r = (440 - w) / 60; b = 1; }
+  else if (w < 490) { g = (w - 440) / 50; b = 1; }
+  else if (w < 510) { g = 1; b = (510 - w) / 20; }
+  else if (w < 580) { r = (w - 510) / 70; g = 1; }
+  else if (w < 645) { r = 1; g = (645 - w) / 65; }
+  else { r = 1; }
+  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+}
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+function arrow(g, x1, y1, x2, y2, col, w = 3) {
+  g.strokeStyle = col; g.fillStyle = col; g.lineWidth = w;
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+  const a = Math.atan2(y2 - y1, x2 - x1), L = 11;
+  g.beginPath(); g.moveTo(x2, y2);
+  g.lineTo(x2 - L * Math.cos(a - 0.4), y2 - L * Math.sin(a - 0.4));
+  g.lineTo(x2 - L * Math.cos(a + 0.4), y2 - L * Math.sin(a + 0.4)); g.fill();
+}
+function label(g, t, x, y, col = "#dbeeff", size = 14) {
+  g.fillStyle = col; g.font = `${size}px system-ui, sans-serif`; g.fillText(t, x, y);
+}
+
+// ===== 1. Spectral atlas =====
+function buildAtlas() {
+  const box = $("atlas"); box.innerHTML = "";
+  for (const m of MATERIALS) {
+    const d = document.createElement("div"); d.className = "spec";
+    d.innerHTML = `<div class="name"><b>${m.name}</b><span class="rho">ρ = ${fmt(m.rho)} кг/м³</span></div>
+      <canvas height="64"></canvas><div class="dim">линий: ${m.lines.length} · ${m.lines.join(", ")} нм</div>`;
+    box.appendChild(d);
+  }
+}
+function drawSpectra() {
+  document.querySelectorAll("#atlas canvas").forEach((c, i) => {
+    const [g, w, h] = ctx2d(c);
+    const x0 = 10, x1 = w - 10, top = 4, bot = h - 20;
+    const X = (wl) => x0 + (wl - 400) / 300 * (x1 - x0);
+    for (let x = x0; x < x1; x += 2) {
+      const wl = 400 + (x - x0) / (x1 - x0) * 300;
+      g.fillStyle = rgba(wlColor(wl), 0.13); g.fillRect(x, top, 2.5, bot - top);
+    }
+    g.fillStyle = "#93aac2"; g.font = "11px system-ui";
+    for (let wl = 400; wl <= 700; wl += 10) {
+      const x = X(wl); g.fillRect(x, bot, 1, wl % 50 === 0 ? 5 : 2);
+      if (wl % 50 === 0) g.fillText(wl, x - 10, h - 4);
+    }
+    for (const wl of MATERIALS[i].lines) {
+      const x = X(wl), c3 = wlColor(wl);
+      g.fillStyle = rgba(c3, 0.22); g.fillRect(x - 5, top, 10, bot - top);
+      g.fillStyle = `rgb(${Math.min(255, c3[0] + 90)},${Math.min(255, c3[1] + 90)},${Math.min(255, c3[2] + 90)})`;
+      g.fillRect(x - 1.5, top, 3, bot - top);
+    }
+  });
+}
+
+// ===== 2. Sphere =====
+function drawSphere() {
+  const c = $("sphere"); const [g, w, h] = ctx2d(c);
+  const r = Number($("sr").value), m = MATERIALS[Number($("smat").value)];
+  $("srv").textContent = `${fmt(r, 1)} м`;
+  const narrow = w < 520;
+  const R = narrow ? 8 + r * 7.5 : 12 + r * 11, cx = narrow ? w / 2 : w * 0.36, cy = narrow ? 92 : h / 2;
+  // faceted low-poly sphere
+  const n = 14;
+  for (let i = 0; i < n; i++) {
+    const a1 = i / n * Math.PI * 2, a2 = (i + 1) / n * Math.PI * 2;
+    const shade = 0.35 + 0.45 * (0.5 + 0.5 * Math.cos((a1 + a2) / 2 + 2.2));
+    g.fillStyle = `rgba(${Math.round(120 * shade)},${Math.round(170 * shade)},${Math.round(210 * shade)},1)`;
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + R * Math.cos(a1), cy + R * Math.sin(a1));
+    g.lineTo(cx + R * Math.cos(a2), cy + R * Math.sin(a2)); g.fill();
+  }
+  g.strokeStyle = "rgba(64,209,255,.5)"; g.setLineDash([5, 4]); g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.stroke(); g.setLineDash([]);
+  arrow(g, cx, cy, cx + R, cy, "#ffbf4d", 3);
+  label(g, "r", cx + R / 2 - 4, cy - 8, "#ffbf4d", 16);
+  label(g, "d = 2r", cx - R, cy + R + 18, "#8aa3bd", 13);
+  const V = 4 / 3 * Math.PI * r ** 3, M = m.rho * V;
+  const tx = narrow ? 12 : w * 0.62, ty = narrow ? h - 92 : 60;
+  label(g, `r = ${fmt(r, 1)} м`, tx, ty, "#dbeeff", 16);
+  label(g, `V = 4/3·π·r³ = ${fmt(V, 1)} м³`, tx, ty + 24, "#dbeeff", 15);
+  label(g, `m = ρ·V = ${fmt(M / 1000, 1)} т`, tx, ty + 48, "#ffbf4d", 16);
+  label(g, `r × 2  →  V × 8`, narrow ? w - 120 : tx, narrow ? ty : 160, "#40d1ff", 15);
+  $("sout").textContent = `${m.name}: m = ${fmt(m.rho)} · ${fmt(V, 1)} = ${fmt(M, 0)} кг ≈ ${fmt(M / 1000, 1)} т`;
+}
+
+// ===== 3. Vector board =====
+function drawVec() {
+  const c = $("vec"); const [g, w, h] = ctx2d(c);
+  const m1 = +$("vm1").value, v1 = +$("vv1").value, m2 = +$("vm2").value, v2 = +$("vv2").value;
+  ["vm1", "vv1", "vm2", "vv2"].forEach((id) => $(id + "v").textContent = $(id).value + (id[1] === "m" ? " кг" : " м/с"));
+  const p1 = m1 * v1, p2 = m2 * v2, k = Math.min((w - 120) / 100, (h - 70) / 100);
+  const ox = 50, oy = h - 36;
+  g.strokeStyle = "rgba(64,209,255,.08)"; g.lineWidth = 1;
+  for (let i = 0; i <= 100; i += 10) {
+    g.beginPath(); g.moveTo(ox + i * k, oy); g.lineTo(ox + i * k, oy - 100 * k); g.stroke();
+    g.beginPath(); g.moveTo(ox, oy - i * k); g.lineTo(ox + 100 * k, oy - i * k); g.stroke();
+  }
+  label(g, "x", ox + 100 * k + 6, oy + 4, "#8aa3bd"); label(g, "y", ox - 4, oy - 100 * k - 8, "#8aa3bd");
+  g.setLineDash([5, 4]); g.strokeStyle = "rgba(255,191,77,.5)"; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(ox + p1 * k, oy); g.lineTo(ox + p1 * k, oy - p2 * k); g.lineTo(ox, oy - p2 * k); g.stroke();
+  g.setLineDash([]);
+  arrow(g, ox, oy, ox + p1 * k, oy, "#ffad6b", 4);
+  arrow(g, ox, oy, ox, oy - p2 * k, "#e0d1ad", 4);
+  arrow(g, ox, oy, ox + p1 * k, oy - p2 * k, "#ffbf4d", 3);
+  label(g, `p₁ = ${p1}`, ox + p1 * k / 2 - 18, oy + 22, "#ffad6b", 14);
+  label(g, `p₂ = ${p2}`, ox + 8, oy - p2 * k / 2, "#e0d1ad", 14);
+  label(g, "p", ox + p1 * k + 6, oy - p2 * k - 6, "#ffbf4d", 16);
+  $("vout").textContent = `p_x = ${m1}·${v1} = ${p1};  p_y = ${m2}·${v2} = ${p2}  (кг·м/с)`;
+}
+
+// ===== 4. Collision animation =====
+let colT = 0, colLast = 0;
+function drawCol(ts) {
+  const c = $("col");
+  if (!c.closest("section").classList.contains("on")) { requestAnimationFrame(drawCol); return; }
+  const [g, w, h] = ctx2d(c);
+  const m1 = +$("cm1").value, m2 = +$("cm2").value, v1 = 6, v2 = 4;
+  $("cm1v").textContent = m1 + " кг"; $("cm2v").textContent = m2 + " кг";
+  const vx = m1 * v1 / (m1 + m2), vy = m2 * v2 / (m1 + m2);
+  const dt = colLast ? Math.min(0.05, (ts - colLast) / 1000) : 0; colLast = ts;
+  colT += dt; if (colT > 5) colT = -3;
+  const s = 14, cx = w * 0.42, cy = h * 0.62;
+  const R1 = 6 + m1 * 1.6, R2 = 6 + m2 * 1.6;
+  g.strokeStyle = "rgba(64,209,255,.1)";
+  g.beginPath(); g.moveTo(0, cy); g.lineTo(w, cy); g.moveTo(cx, 0); g.lineTo(cx, h); g.stroke();
+  if (colT < 0) {
+    const x1 = cx + v1 * colT * s, y2 = cy - v2 * colT * s;
+    g.fillStyle = "#ffad6b"; g.beginPath(); g.arc(x1, cy, R1, 0, 7); g.fill();
+    g.fillStyle = "#e0d1ad"; g.beginPath(); g.arc(cx, y2, R2, 0, 7); g.fill();
+    arrow(g, x1 + R1 + 2, cy, x1 + R1 + 30, cy, "#4dff99", 2);
+    arrow(g, cx, y2 - R2 - 2, cx, y2 - R2 - 30, "#4dff99", 2);
+  } else {
+    const x = cx + vx * colT * s, y = cy - vy * colT * s;
+    g.strokeStyle = "rgba(255,82,80,.55)"; g.setLineDash([6, 4]);
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + vx * 60, cy - vy * 60); g.stroke(); g.setLineDash([]);
+    g.fillStyle = "#ffad6b"; g.beginPath(); g.arc(x - R1 * 0.6, y, R1, 0, 7); g.fill();
+    g.fillStyle = "#e0d1ad"; g.beginPath(); g.arc(x + R2 * 0.4, y - 2, R2, 0, 7); g.fill();
+    if (colT < 0.4) { g.fillStyle = `rgba(255,220,150,${1 - colT / 0.4})`; g.beginPath(); g.arc(cx, cy, 40 * colT / 0.4 + 10, 0, 7); g.fill(); }
+    arrow(g, x + R2 + 6, y - 2, x + R2 + 6 + vx * 7, y - 2 - vy * 7, "#ffbf4d", 3);
+  }
+  const th = Math.atan2(vy, vx) * 180 / Math.PI;
+  label(g, "до удара: 1 → 6 м/с, 2 ↑ 4 м/с", 10, 20, "#8aa3bd", 13);
+  $("cout").textContent = `v_x = ${m1}·6/${m1 + m2} = ${fmt(vx)} м/с;  v_y = ${m2}·4/${m1 + m2} = ${fmt(vy)} м/с;  θ = ${fmt(th, 1)}°`;
+  requestAnimationFrame(drawCol);
+}
+
+// ===== 5. Maneuver =====
+function drawMan() {
+  const c = $("mancv"); const [g, w, h] = ctx2d(c);
+  const th = +$("mth").value, t = +$("mt").value;
+  $("mthv").textContent = th + "°"; $("mtv").textContent = t + " с";
+  const a = th * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a);
+  const sx = w * 0.62, sy = h * 0.52, L = Math.max(w, h);
+  const nx = -uy, ny = ux, corr = 34;
+  g.strokeStyle = "rgba(255,82,80,.7)"; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(sx - ux * L, sy + uy * L); g.lineTo(sx + ux * L, sy - uy * L); g.stroke();
+  g.setLineDash([6, 5]); g.lineWidth = 1;
+  for (const k of [-1, 1]) {
+    g.beginPath(); g.moveTo(sx - ux * L + nx * corr * k, sy + uy * L - ny * corr * k);
+    g.lineTo(sx + ux * L + nx * corr * k, sy - uy * L - ny * corr * k); g.stroke();
+  }
+  g.setLineDash([]);
+  const dx = sx - ux * 150, dy = sy + uy * 150;
+  g.fillStyle = "#e0d1ad"; g.beginPath(); g.arc(dx, dy, 13, 0, 7); g.fill();
+  g.fillStyle = "rgba(255,82,80,.15)"; g.beginPath(); g.arc(dx, dy, corr, 0, 7); g.fill();
+  arrow(g, dx + ux * 18, dy - uy * 18, dx + ux * 60, dy - uy * 60, "#ff5250", 3);
+  label(g, `обломок, курс ${th}°`, dx - 60, dy + 34, "#ff5250", 13);
+  g.fillStyle = "#40d1ff"; g.beginPath();
+  g.moveTo(sx - ux * 10, sy + uy * 10); g.lineTo(sx + nx * 7 + ux * 6, sy - ny * 7 - uy * 6);
+  g.lineTo(sx - nx * 7 + ux * 6, sy + ny * 7 - uy * 6); g.fill();
+  label(g, "корабль", sx + 10, sy + 22, "#40d1ff", 13);
+  const h1 = (th + 90) % 360, h2 = (th - 90 + 360) % 360;
+  arrow(g, sx, sy, sx + nx * 70, sy - ny * 70, "#4dff99", 3);
+  arrow(g, sx, sy, sx - nx * 70, sy + ny * 70, "#4dff99", 3);
+  label(g, `${h1}°`, sx + nx * 78 - 10, sy - ny * 78 + 4, "#4dff99", 15);
+  label(g, `${h2}°`, sx - nx * 78 - 10, sy + ny * 78 + 4, "#4dff99", 15);
+  label(g, "60 м", sx + ux * 90 + nx * corr + 4, sy - uy * 90 - ny * corr, "#ff5250", 12);
+  const dv = 60 / t;
+  $("mout").textContent = `Курс тяги: ${h1}° или ${h2}°;  Δv ≥ 60 / ${t} = ${fmt(dv)} м/с`;
+}
+
+// ===== Journal =====
+const JR = [["dA", "A · диаметр, м"], ["matA", "A · материал"], ["rhoA", "A · ρ, кг/м³"], ["mA", "A · масса, т"],
+  ["dB", "B · диаметр, м"], ["matB", "B · материал"], ["rhoB", "B · ρ, кг/м³"], ["mB", "B · масса, т"],
+  ["vA", "A · скорость, курс"], ["vB", "B · скорость, курс"], ["px", "p_x, т·м/с"], ["py", "p_y, т·м/с"],
+  ["vx", "v_x обломка, м/с"], ["vy", "v_y обломка, м/с"], ["th", "курс обломка θ, °"], ["hd", "курс тяги, °"], ["dv", "Δv, м/с"]];
+function buildJournal() {
+  const box = $("jr");
+  for (const [k, t] of JR) {
+    const d = document.createElement("div");
+    d.innerHTML = `<span>${t}</span><input data-k="${k}">`;
+    const inp = d.querySelector("input");
+    inp.value = localStorage.getItem("lv_" + k) || "";
+    inp.addEventListener("input", () => localStorage.setItem("lv_" + k, inp.value));
+    box.appendChild(d);
+  }
+  $("jclear").addEventListener("click", () => {
+    document.querySelectorAll("#jr input").forEach((i) => { i.value = ""; localStorage.removeItem("lv_" + i.dataset.k); });
+  });
+}
+
+// ===== Calculator: a small safe parser (no eval). Trig functions work in degrees. =====
+let ans = 0;
+function calc(src) {
+  const s = src.toLowerCase().replace(/,/g, ".").replace(/[×·]/g, "*").replace(/÷/g, "/").replace(/−/g, "-")
+    .replace(/π/g, "pi").replace(/√/g, "sqrt").replace(/\s+/g, "");
+  let i = 0;
+  const peek = () => s[i];
+  const fail = () => { throw new Error("syntax"); };
+  const D = Math.PI / 180;
+  const fns = { sqrt: Math.sqrt, abs: Math.abs, sin: (x) => Math.sin(x * D), cos: (x) => Math.cos(x * D),
+    tan: (x) => Math.tan(x * D), atan: (x) => Math.atan(x) / D, asin: (x) => Math.asin(x) / D, acos: (x) => Math.acos(x) / D };
+  function expr() { let v = term(); while (peek() === "+" || peek() === "-") { const op = s[i++]; const r = term(); v = op === "+" ? v + r : v - r; } return v; }
+  function term() {
+    let v = unary();
+    for (;;) {
+      const c = peek();
+      if (c === "*" || c === "/") { i++; const r = unary(); v = c === "*" ? v * r : v / r; }
+      else if (c === "(" || (c && /[a-z]/.test(c))) { v *= unary(); }  // implicit: 4/3pi, 2(3+1)
+      else return v;
+    }
+  }
+  function unary() { if (peek() === "-") { i++; return -unary(); } if (peek() === "+") { i++; return unary(); } return power(); }
+  function power() { const b = primary(); if (peek() === "^") { i++; return Math.pow(b, unary()); } return b; }
+  function primary() {
+    const c = peek();
+    if (c === "(") { i++; const v = expr(); if (peek() !== ")") fail(); i++; return v; }
+    const num = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/.exec(s.slice(i));
+    if (num) { i += num[0].length; return parseFloat(num[0]); }
+    const id = /^[a-z]+/.exec(s.slice(i));
+    if (id) {
+      i += id[0].length;
+      if (id[0] === "pi") return Math.PI;
+      if (id[0] === "ans") return ans;
+      const f = fns[id[0]]; if (!f) fail();
+      if (peek() !== "(") fail(); i++; const v = expr(); if (peek() !== ")") fail(); i++;
+      return f(v);
+    }
+    fail();
+  }
+  if (!s) fail();
+  const v = expr();
+  if (i !== s.length || !isFinite(v)) fail();
+  return v;
+}
+function showResult(v) {
+  const a = Math.abs(v);
+  return a !== 0 && (a < 1e-4 || a >= 1e12) ? v.toExponential(4).replace(".", ",") : fmt(v, 6);
+}
+function runCalc() {
+  const e = $("expr");
+  try {
+    const v = calc(e.value); ans = v;
+    $("res").textContent = "= " + showResult(v);
+    const row = document.createElement("div");
+    row.innerHTML = `${e.value.replace(/</g, "&lt;")} = <b>${showResult(v)}</b>`;
+    row.addEventListener("click", () => { e.value = String(+v.toPrecision(10)); e.focus(); });
+    $("hist").prepend(row);
+  } catch (err) { $("res").textContent = "ошибка в выражении"; }
+}
+function insertKey(k) {
+  const e = $("expr");
+  if (k === "=") return runCalc();
+  if (k === "C") { e.value = ""; $("res").textContent = ""; e.focus(); return; }
+  const st = e.selectionStart ?? e.value.length, en = e.selectionEnd ?? e.value.length;
+  e.value = e.value.slice(0, st) + k + e.value.slice(en);
+  let pos = st + k.length;
+  if (k.includes("(  )")) pos = st + k.indexOf("(  )") + 2;
+  e.focus(); e.setSelectionRange(pos, pos);
+}
+document.querySelectorAll("#calc .keys button").forEach((b) => b.addEventListener("click", () => insertKey(b.dataset.k)));
+$("expr").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); runCalc(); } });
+$("htoggle").addEventListener("click", () => {
+  const h = $("hist"); h.classList.toggle("open");
+  $("htoggle").textContent = h.classList.contains("open") ? "КАЛЬКУЛЯТОР ▾ история" : "КАЛЬКУЛЯТОР ▴";
+});
+
+// ===== Wire up =====
+function drawAll() { drawSpectra(); drawSphere(); drawVec(); drawMan(); }
+buildAtlas();
+const smat = $("smat");
+MATERIALS.forEach((m, i) => { const o = document.createElement("option"); o.value = i; o.textContent = `${m.name} (ρ = ${fmt(m.rho)})`; smat.appendChild(o); });
+["sr", "smat"].forEach((id) => $(id).addEventListener("input", drawSphere));
+["vm1", "vv1", "vm2", "vv2"].forEach((id) => $(id).addEventListener("input", drawVec));
+["mth", "mt"].forEach((id) => $(id).addEventListener("input", drawMan));
+buildJournal();
+window.addEventListener("resize", drawAll);
+const startTab = document.querySelector(`#tabs button[data-s="${location.hash.slice(1)}"]`);
+if (startTab) startTab.click();
+drawAll();
+requestAnimationFrame(drawCol);
+window.LV = { calc, MATERIALS };  // for automated checks
+</script>
+</body>
+</html>
