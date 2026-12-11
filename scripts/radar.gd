@@ -192,7 +192,7 @@ func _draw_body(key: String, p: Vector2, radius_m: float, col: Color) -> void:
 		if absf(dir.x) < 0.5:
 			_text(c + dir * 30.0 + Vector2(8, 4), lbl, C_OK, 13)
 		else:
-			_text(c + dir * 14.0 + Vector2(0, -8), lbl, C_OK, 13)
+			_text(c + dir * 14.0 + Vector2(0, 18), lbl, C_OK, 13)  # under the arrow: the name label is above
 
 
 func _draw_ship(s: Vector2) -> void:

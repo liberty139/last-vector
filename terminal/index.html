@@ -5,15 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LAST VECTOR · Научный терминал</title>
 <style>
+/* Exo 2 and JetBrains Mono: SIL Open Font License 1.1, files in fonts/ */
+@font-face { font-family: "Exo 2"; src: url("fonts/Exo2.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono.ttf") format("truetype"); font-weight: 100 800; font-display: swap; }
 :root {
   --bg: #03050a; --panel: #0a1320; --panel2: #0f1b2c; --line: #1d3550;
   --text: #dbeeff; --dim: #8aa3bd; --accent: #40d1ff; --alarm: #ff5250;
   --ok: #4dff99; --gold: #ffbf4d; --a: #ffad6b; --b: #e0d1ad;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  font: 500 16px/1.5 "Exo 2", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 body { background-image: linear-gradient(rgba(64,209,255,.035) 1px, transparent 1px),
   linear-gradient(90deg, rgba(64,209,255,.035) 1px, transparent 1px); background-size: 28px 28px;
   padding-bottom: 150px; }

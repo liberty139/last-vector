@@ -9,6 +9,9 @@ const Radar = preload("res://scripts/radar.gd")
 const Spectrum = preload("res://scripts/spectrum.gd")
 const Link = preload("res://scripts/link.gd")
 const QrView = preload("res://scripts/qr_view.gd")
+# Fonts: Exo 2 and JetBrains Mono, SIL Open Font License 1.1 (see assets/fonts and CREDITS.md)
+const FONT_UI_FILE = preload("res://assets/fonts/Exo2.ttf")
+const FONT_MONO_FILE = preload("res://assets/fonts/JetBrainsMono.ttf")
 const MOM_K := 2.4e-5   # world units per t·m/s: how long momentum arrows are drawn in 3D
 
 const C_TEXT := Color(0.86, 0.94, 1.0)
@@ -60,6 +63,8 @@ var _flow := 0
 var _radio_gen := 0
 var _warn_tick := -1
 var link: Node
+var font_ui: Font
+var font_mono: Font
 var last_radio := ""
 var holo_busy := false
 var cine_sum: Node3D      # momentum arrow that rides on the debris after the impact
@@ -1279,6 +1284,7 @@ func _build_hud() -> void:
 	row.add_child(_spacer())
 	var tv := _vbox(3)
 	timer_label = _label("", 17, C_TEXT, false, true)
+	timer_label.add_theme_font_override("font", font_mono)
 	tv.add_child(timer_label)
 	timer_bar = ProgressBar.new()
 	timer_bar.custom_minimum_size = Vector2(270, 10)
@@ -1418,12 +1424,19 @@ func _show_menu() -> void:
 	box.add_child(_button("ОТКРЫТЬ НАУЧНЫЙ ТЕРМИНАЛ", _open_terminal))
 	box.add_child(_button("ВЫХОД", get_tree().quit))
 	box.add_child(_gap(4))
-	box.add_child(_label("Мышь — кнопки и поля · Enter — подтвердить · F1 — научный терминал", 14, C_DIM, true))
+	box.add_child(_label("Мышь — кнопки · Enter — подтвердить · F1 — терминал · F2 — QR-код", 14, C_DIM, true))
+	var cr := _label("Шрифты Exo 2 и JetBrains Mono (SIL OFL) · звуки Kenney.nl (CC0) · движок Godot (MIT)", 12, Color(C_DIM, 0.75))
+	cr.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	cr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	cr.offset_right = -24
+	cr.offset_top = 16
+	menu.add_child(cr)
 
 
 func _show_howto() -> void:
 	_clear(overlay)
 	overlay.visible = true
+	menu.visible = false  # its QR panel would cover the dialog
 	var p := _anchored_panel(overlay, Vector2(760, 0), false)
 	var v := _vbox(8)
 	p.add_child(v)
@@ -1441,8 +1454,14 @@ func _show_howto() -> void:
 		v.add_child(_label(s[1], 15, C_TEXT, true))
 	v.add_child(_sep())
 	v.add_child(_label("Ошибка стоит 15 секунд. После каждой сцены — контейнер снабжения со случайной наградой.", 15, C_DIM, true, true))
-	var b := _button("ПОНЯТНО", func() -> void: overlay.visible = false)
+	var b := _button("ПОНЯТНО", _close_howto)
 	v.add_child(b)
+
+
+func _close_howto() -> void:
+	overlay.visible = false
+	if state == State.MENU:
+		menu.visible = true
 
 
 func _draw_markers() -> void:
@@ -1493,8 +1512,26 @@ func _draw_markers() -> void:
 		markers.draw_string(font, pos + Vector2(h + 6, -h + 10), "%s · %s" % [it[0], dtxt], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col2)
 
 
+func _make_fonts() -> void:
+	# variable fonts: pick the weight; each one borrows missing glyphs from the other
+	# (Exo 2 has no → τ θ, JetBrains Mono has no Kazakh letters)
+	var wght := TextServerManager.get_primary_interface().name_to_tag("wght")
+	var ui := FontVariation.new()
+	ui.base_font = FONT_UI_FILE
+	ui.variation_opentype = {wght: 600}
+	ui.fallbacks = [FONT_MONO_FILE]
+	font_ui = ui
+	var mono := FontVariation.new()
+	mono.base_font = FONT_MONO_FILE
+	mono.variation_opentype = {wght: 600}
+	mono.fallbacks = [FONT_UI_FILE]
+	font_mono = mono
+
+
 func _make_theme() -> Theme:
+	_make_fonts()
 	var t := Theme.new()
+	t.default_font = font_ui
 	t.default_font_size = 18
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.05, 0.1, 0.16, 0.92)
@@ -1540,6 +1577,7 @@ func _make_theme() -> Theme:
 	t.set_stylebox("focus", "LineEdit", le)
 	t.set_stylebox("read_only", "LineEdit", le_ro)
 	t.set_font_size("font_size", "LineEdit", 22)
+	t.set_font("font", "LineEdit", font_mono)
 	t.set_color("font_color", "LineEdit", Color.WHITE)
 	t.set_color("font_uneditable_color", "LineEdit", C_OK)
 	var bg := StyleBoxFlat.new()

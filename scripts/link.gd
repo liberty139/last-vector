@@ -125,15 +125,21 @@ func _respond(peer: StreamPeerTCP, request: String) -> void:
 			st["events"] = events
 			st["last_id"] = next_id - 1
 			_send(peer, 200, "application/json; charset=utf-8", JSON.stringify(st).to_utf8_buffer())
+		"/fonts/Exo2.ttf", "/fonts/JetBrainsMono.ttf":
+			var font := _terminal_file(path.trim_prefix("/"))
+			if font.is_empty():
+				_send(peer, 404, "text/plain; charset=utf-8", "not found".to_utf8_buffer())
+			else:
+				_send(peer, 200, "font/ttf", font, true)
 		"/favicon.ico":
 			_send(peer, 204, "image/x-icon", PackedByteArray())
 		_:
 			_send(peer, 404, "text/plain; charset=utf-8", "not found".to_utf8_buffer())
 
 
-func _send(peer: StreamPeerTCP, code: int, ctype: String, body: PackedByteArray) -> void:
+func _send(peer: StreamPeerTCP, code: int, ctype: String, body: PackedByteArray, cache := false) -> void:
 	var reason: String = {200: "OK", 204: "No Content", 404: "Not Found", 405: "Method Not Allowed"}.get(code, "OK")
-	var head := "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" % [code, reason, ctype, body.size()]
+	var head := "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: %s\r\nConnection: close\r\n\r\n" % [code, reason, ctype, body.size(), "max-age=86400" if cache else "no-store"]
 	peer.put_data(head.to_utf8_buffer())
 	if body.size() > 0:
 		peer.put_data(body)
@@ -148,6 +154,15 @@ func _terminal_html() -> PackedByteArray:
 		if FileAccess.file_exists(p):
 			_html_cache = FileAccess.get_file_as_bytes(p)
 			return _html_cache
+	return PackedByteArray()
+
+
+## Another file of the terminal folder (fonts): next to the exe in a build, res:// in the editor.
+func _terminal_file(rel: String) -> PackedByteArray:
+	var dir := TERMINAL.get_base_dir()
+	for p in [OS.get_executable_path().get_base_dir().path_join(dir).path_join(rel), "res://" + dir.path_join(rel)]:
+		if FileAccess.file_exists(p):
+			return FileAccess.get_file_as_bytes(p)
 	return PackedByteArray()
 
 

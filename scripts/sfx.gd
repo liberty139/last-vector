@@ -1,13 +1,39 @@
 extends Node
-## All sounds are synthesised in code at start-up: no third-party audio files, no licensing issues.
+## Sounds: recorded effects from Kenney's Sci-Fi Sounds and Interface Sounds (CC0, see assets/sfx
+## and CREDITS.md); the rest (alarm, radio, reveal chord, cockpit hum) is synthesised in code.
 
 const RATE := 22050
+const SFX_DIR := "res://assets/sfx/"
+## sound -> layers played together: [file, volume_db, fade out after this many seconds (0 = play to the end)]
+const FILES := {
+	"click": [["click_001.ogg", -8.0, 0.0]],
+	"tick": [["tick_002.ogg", -6.0, 0.0]],
+	"error": [["error_006.ogg", -3.0, 0.0]],
+	"success": [["confirmation_002.ogg", -3.0, 0.0]],
+	"scan": [["forceField_001.ogg", -7.0, 0.0]],
+	"open": [["doorOpen_001.ogg", -4.0, 0.0]],
+	"impact": [["explosionCrunch_004.ogg", -1.0, 0.0], ["lowFrequency_explosion_000.ogg", 0.0, 0.0]],
+	"thrust": [["thrusterFire_000.ogg", -7.0, 3.2]],
+	"whoosh": [["spaceEngineLarge_001.ogg", -7.0, 1.9]],
+}
 
-var players: Dictionary = {}
+var players: Dictionary = {}   # sound -> Array of [AudioStreamPlayer, volume_db, fade_after_s]
+var fades: Dictionary = {}     # AudioStreamPlayer -> Tween
 var ambient: AudioStreamPlayer
 
 
 func _ready() -> void:
+	for sound in FILES:
+		var layers: Array = []
+		for f in FILES[sound]:
+			var stream: AudioStream = load(SFX_DIR + f[0]) if ResourceLoader.exists(SFX_DIR + f[0]) else null
+			if stream == null:
+				layers.clear()
+				break
+			layers.append([_player(stream, f[1]), f[1], f[2]])
+		if not layers.is_empty():
+			players[sound] = layers
+	# synthesised fallbacks: used only where no recorded file is loaded
 	_add("click", _synth([[0.0, 1400.0, 0.05, 0.3, "sine"]], 0.07), -6.0)
 	_add("radio", _synth([[0.0, 1800.0, 0.03, 0.18, "square"], [0.05, 1500.0, 0.03, 0.14, "square"], [0.0, 0.0, 0.09, 0.05, "noise"]], 0.1), -8.0)
 	_add("error", _synth([[0.0, 140.0, 0.4, 0.45, "square"], [0.0, 147.0, 0.4, 0.35, "square"]], 0.45), -4.0)
@@ -28,9 +54,23 @@ func _ready() -> void:
 
 
 func play(sound: String) -> void:
-	if players.has(sound):
-		var p: AudioStreamPlayer = players[sound]
+	if not players.has(sound):
+		return
+	for layer in players[sound]:
+		var p: AudioStreamPlayer = layer[0]
+		if fades.has(p):
+			var old: Tween = fades[p]
+			old.kill()
+			fades.erase(p)
+		p.volume_db = layer[1]
 		p.play()
+		var cut: float = layer[2]
+		if cut > 0.0:
+			var tw := create_tween()
+			tw.tween_interval(maxf(cut - 0.6, 0.0))
+			tw.tween_property(p, "volume_db", -40.0, 0.6)
+			tw.tween_callback(p.stop)
+			fades[p] = tw
 
 
 func start_ambient() -> void:
@@ -38,12 +78,17 @@ func start_ambient() -> void:
 		ambient.play()
 
 
-func _add(sound: String, stream: AudioStreamWAV, db: float) -> void:
+func _player(stream: AudioStream, db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.stream = stream
 	p.volume_db = db
 	add_child(p)
-	players[sound] = p
+	return p
+
+
+func _add(sound: String, stream: AudioStreamWAV, db: float) -> void:
+	if not players.has(sound):
+		players[sound] = [[_player(stream, db), db, 0.0]]
 
 
 ## notes: [start_s, freq_hz, length_s, volume, "sine"|"square"|"noise"|"rumble", optional end_freq_hz for a sweep]
