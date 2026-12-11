@@ -47,9 +47,19 @@ var crate_lid: Node3D
 var crate_light: OmniLight3D
 var crate_particles: CPUParticles3D
 
+var holo: Node3D              # momentum arrows, parallelograms, beams
+var trails: MeshInstance3D    # replay trails (ribbons on the radar plane)
+var danger_ring: MeshInstance3D
+var tags: Array = []          # 3D labels drawn by the HUD: [{pos: Vector3, text, color}]
+
 var alarm_active := false
 var exterior := false
-var ext_mode := "orbit"    # orbit | dodge
+var ext_mode := "orbit"    # orbit | dodge | tactical
+var tac_center := Vector3.ZERO
+var tac_dist := 26.0
+var tac_height := 44.0
+var tac_angle := 0.0
+var tac_spin := 0.0
 var ext_angle := 0.6
 var dodge_side := 1.0
 var ext_shift := 0.0       # sideways shift of the outside view, so menus do not cover the ship
@@ -82,6 +92,7 @@ func _ready() -> void:
 	add_child(ext_cam)
 	_build_rocks()
 	_build_impact()
+	_build_holo()
 	reset()
 	cam.make_current()
 
@@ -95,6 +106,11 @@ func to_world(p: Vector2) -> Vector3:
 	if l > NEAR:
 		w *= (NEAR + (l - NEAR) * FAR_K) / l
 	return w
+
+
+## World direction of a radar vector (the maneuver area is mapped linearly).
+func dir_world(d: Vector2) -> Vector3:
+	return Vector3(d.dot(right), 0.0, -d.dot(fwd)).normalized()
 
 
 func active_camera() -> Camera3D:
@@ -465,6 +481,151 @@ func _build_crate() -> void:
 	crate.add_child(crate_particles)
 
 
+func _build_holo() -> void:
+	holo = Node3D.new()
+	add_child(holo)
+	trails = MeshInstance3D.new()
+	trails.mesh = ImmediateMesh.new()
+	var tm := StandardMaterial3D.new()
+	tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tm.vertex_color_use_as_albedo = true
+	tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	trails.material_override = tm
+	add_child(trails)
+	# the 60 m danger zone around the debris (radius in world units = 60 m · SCALE)
+	var ring := TorusMesh.new()
+	ring.inner_radius = Mission.SAFE * SCALE - 0.12
+	ring.outer_radius = Mission.SAFE * SCALE + 0.12
+	ring.rings = 64
+	ring.ring_segments = 4
+	danger_ring = MeshInstance3D.new()
+	danger_ring.mesh = ring
+	danger_ring.material_override = _glow_mat(Color(1.0, 0.3, 0.25), 0.85)
+	danger_ring.visible = false
+	debris.add_child(danger_ring)
+	danger_ring.top_level = true  # do not spin with the debris
+
+
+func _glow_mat(c: Color, alpha: float = 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(c, alpha)
+	m.no_depth_test = false
+	return m
+
+
+## A glowing 3D arrow (shaft + head) along -Z of its root; place it with place_arrow().
+func make_arrow(c: Color, th: float = 0.22) -> Node3D:
+	var a := Node3D.new()
+	a.set_meta("th", th)
+	var m := _glow_mat(c)
+	var shaft := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.0
+	cm.bottom_radius = 1.0
+	cm.height = 1.0
+	cm.radial_segments = 6
+	cm.rings = 1
+	shaft.mesh = cm
+	shaft.material_override = m
+	shaft.rotation_degrees.x = -90.0
+	a.add_child(shaft)
+	var tip := MeshInstance3D.new()
+	var tc := CylinderMesh.new()
+	tc.top_radius = 0.0
+	tc.bottom_radius = 1.0
+	tc.height = 1.0
+	tc.radial_segments = 6
+	tc.rings = 1
+	tip.mesh = tc
+	tip.material_override = m
+	tip.rotation_degrees.x = -90.0
+	a.add_child(tip)
+	holo.add_child(a)
+	return a
+
+
+## A thin glowing line (no head), e.g. the sides of the parallelogram or the debris course.
+func make_line(c: Color, th: float = 0.07, alpha: float = 0.75) -> Node3D:
+	var a := make_arrow(c, th)
+	(a.get_child(1) as Node3D).visible = false
+	a.set_meta("line", true)
+	for ch in a.get_children():
+		var mi := ch as MeshInstance3D
+		(mi.material_override as StandardMaterial3D).albedo_color.a = alpha
+	return a
+
+
+func place_arrow(a: Node3D, from: Vector3, to: Vector3) -> void:
+	var d := to - from
+	var l := d.length()
+	if l < 0.02:
+		a.visible = false
+		return
+	a.visible = true
+	var th: float = a.get_meta("th", 0.22)
+	var is_line: bool = a.get_meta("line", false)
+	var head := 0.0 if is_line else minf(l * 0.35, th * 5.0)
+	a.look_at_from_position(from, from + d, Vector3.UP)
+	var shaft: Node3D = a.get_child(0)
+	var tip: Node3D = a.get_child(1)
+	shaft.scale = Vector3(th, l - head, th)
+	shaft.position = Vector3(0, 0, -(l - head) / 2.0)
+	tip.scale = Vector3(th * 2.4, head, th * 2.4)
+	tip.position = Vector3(0, 0, -(l - head / 2.0))
+
+
+func set_arrow_alpha(a: Node3D, alpha: float) -> void:
+	for ch in a.get_children():
+		var mi := ch as MeshInstance3D
+		(mi.material_override as StandardMaterial3D).albedo_color.a = alpha
+
+
+func clear_holo() -> void:
+	for c in holo.get_children():
+		holo.remove_child(c)
+		c.queue_free()
+	tags.clear()
+	(trails.mesh as ImmediateMesh).clear_surfaces()
+	danger_ring.visible = false
+
+
+## Flat ribbons on the radar plane through the given world points (one per strip), for the replay.
+func set_trails(strips: Array) -> void:
+	var im := trails.mesh as ImmediateMesh
+	im.clear_surfaces()
+	var any := false
+	for s in strips:
+		if (s["pts"] as PackedVector3Array).size() >= 2:
+			any = true
+	if not any:
+		return
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for s in strips:
+		var pts: PackedVector3Array = s["pts"]
+		var col: Color = s["color"]
+		var w: float = s.get("width", 0.25)
+		for i in range(pts.size() - 1):
+			var a := pts[i]
+			var b := pts[i + 1]
+			var d := (b - a)
+			if d.length() < 0.001:
+				continue
+			var side := Vector3(-d.z, 0.0, d.x).normalized() * w * 0.5
+			var ca := Color(col, col.a * (0.25 + 0.75 * float(i) / pts.size()))
+			var cb := Color(col, col.a * (0.25 + 0.75 * float(i + 1) / pts.size()))
+			for v in [[a - side, ca], [a + side, ca], [b + side, cb], [a - side, ca], [b + side, cb], [b - side, cb]]:
+				im.surface_set_color(v[1])
+				im.surface_add_vertex(v[0] + Vector3(0, 0.05, 0))
+	im.surface_end()
+
+
+func show_danger_ring(on: bool) -> void:
+	danger_ring.visible = on
+
+
 # ================================================================ control
 
 ## Back to the start of the mission: A and B far apart, no debris, ship at its start point.
@@ -479,6 +640,7 @@ func reset() -> void:
 	thrust = 0.0
 	alarm_active = false
 	hide_crate()
+	clear_holo()
 
 
 func set_ab(t_ab: float) -> void:
@@ -488,6 +650,7 @@ func set_ab(t_ab: float) -> void:
 
 func set_debris(tau: float) -> void:
 	debris.position = to_world(Mission.debris_pos(tau))
+	danger_ring.global_position = debris.position
 
 
 func set_ship_offset(off: Vector2) -> void:
@@ -563,15 +726,28 @@ func set_yaw(yaw: float, dur: float) -> void:
 
 
 func set_exterior(on: bool, mode: String = "orbit") -> void:
+	var was_inside := not exterior
 	exterior = on
 	ext_mode = mode
 	hull.visible = on
 	cockpit.visible = not on
 	if on:
+		if mode == "tactical" and was_inside:
+			ext_cam.global_transform = cam.global_transform  # fly out of the cockpit
 		ext_cam.make_current()
-		_update_ext_cam(0.0)
+		_update_ext_cam(0.0 if mode != "tactical" else -1.0)
 	else:
 		cam.make_current()
+
+
+## Camera above the radar plane looking down at `center` (the "hologram" view of the textbook drawing).
+func tactical(center: Vector3, dist: float = 26.0, height: float = 44.0, angle: float = 0.0, spin: float = 0.0) -> void:
+	tac_center = center
+	tac_dist = dist
+	tac_height = height
+	tac_angle = angle
+	tac_spin = spin
+	set_exterior(true, "tactical")
 
 
 func shake(amount: float) -> void:
@@ -648,12 +824,31 @@ func _process(delta: float) -> void:
 		crate.position.y = 0.1 + sin(_t * 1.3) * 0.03
 	if exterior:
 		_update_ext_cam(delta)
-		ext_cam.h_offset = sx * 4.0 + (ext_shift if ext_mode == "orbit" else 0.0)
+		ext_cam.h_offset = sx * 4.0 + (ext_shift if ext_mode != "dodge" else 0.0)
 		ext_cam.v_offset = sy * 4.0
 
 
 func _update_ext_cam(delta: float) -> void:
 	var center := ship.position
+	if ext_mode == "tactical":
+		tac_angle += delta * tac_spin if delta > 0.0 else 0.0
+		# from the side of the line centre → ship, so that the ship is on the right of the screen
+		var v := center - tac_center
+		v.y = 0.0
+		if v.length() < 0.5:
+			v = Vector3(0, 0, 1)
+		var base := atan2(v.x, v.z)
+		var target := Transform3D()
+		for side in [1.0, -1.0]:
+			var a: float = base + side * PI / 2.0 + tac_angle
+			var pos := tac_center + Vector3(sin(a) * tac_dist, tac_height, cos(a) * tac_dist)
+			target = Transform3D(Basis(), pos).looking_at(tac_center, Vector3.UP)
+			if target.basis.x.dot(v) > 0.0:
+				break
+		if delta < 0.0:
+			return  # just entered: keep the cockpit transform, glide from there
+		ext_cam.global_transform = ext_cam.global_transform.interpolate_with(target, 1.0 - exp(-delta * 2.6))
+		return
 	if ext_mode == "dodge":
 		# behind the ship on the side it dodged to; the debris passes on the far side
 		var b := Basis(Vector3.UP, ship.rotation.y)

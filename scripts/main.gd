@@ -7,6 +7,9 @@ const Mission = preload("res://scripts/mission.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const Radar = preload("res://scripts/radar.gd")
 const Spectrum = preload("res://scripts/spectrum.gd")
+const Link = preload("res://scripts/link.gd")
+const QrView = preload("res://scripts/qr_view.gd")
+const MOM_K := 2.4e-5   # world units per t·m/s: how long momentum arrows are drawn in 3D
 
 const C_TEXT := Color(0.86, 0.94, 1.0)
 const C_DIM := Color(0.55, 0.68, 0.8)
@@ -26,7 +29,8 @@ const HINTS := {
 	4: "Курс тяги = курс обломка ± 90°, где tg θ = v_y / v_x.   Смещение s = Δv · t, значит Δv ≥ 60 м / t.",
 }
 
-enum State { MENU, SCENE, CRATE, CINEMA, MANEUVER, BURN, WIN, LOSE }
+enum State { MENU, SCENE, CRATE, CINEMA, MANEUVER, BURN, WIN, LOSE, REPLAY }
+const STATE_NAMES := ["menu", "scene", "crate", "cinema", "maneuver", "burn", "win", "lose", "replay"]
 
 var state: int = State.MENU
 var space: Node3D
@@ -55,6 +59,13 @@ var crate_opened := false
 var _flow := 0
 var _radio_gen := 0
 var _warn_tick := -1
+var link: Node
+var last_radio := ""
+var holo_busy := false
+var cine_sum: Node3D      # momentum arrow that rides on the debris after the impact
+var cine_sum_len := 0.0
+var replay_from := 0.0
+var _link_online := false
 
 var hud: Control
 var menu: Control
@@ -85,6 +96,11 @@ var crate_rar: Label
 var crate_desc: Label
 var crate_btns: HBoxContainer
 var red_flash: ColorRect
+var cine: Control
+var cine_top: ColorRect
+var cine_bottom: ColorRect
+var cine_caption: Label
+var qr_popup: PanelContainer
 var shot_path := ""
 var shot_scene := ""
 
@@ -95,6 +111,10 @@ func _ready() -> void:
 	add_child(space)
 	sfx = Sfx.new()
 	add_child(sfx)
+	link = Link.new()
+	add_child(link)
+	link.state_provider = _link_state
+	link.phone_connected.connect(_on_phone_connected)
 	_build_ui()
 	_show_menu()
 	var selftest := false
@@ -128,9 +148,12 @@ func _new_game() -> void:
 	tau = 0.0
 	ship_off = Vector2.ZERO
 	t_ab = Mission.AB_TIME
+	holo_busy = false
 	space.reset()
 	space.set_exterior(false)
+	_letterbox(false)
 	radar.trail = PackedVector2Array()
+	link.event("start")
 	_start_scene(1)
 
 
@@ -159,6 +182,7 @@ func _start_scene(n: int) -> void:
 	radar.thrust = Vector2.ZERO
 	space.aim_between(Mission.pos_before("A", t_ab), Mission.pos_before("B", t_ab), 1.4)
 	_build_scene_panel()
+	link.event("scene", str(n))
 	match n:
 		1:
 			_clear(radio_box)
@@ -332,6 +356,8 @@ func _on_maneuver_text(_t: String) -> void:
 
 
 func _submit_current() -> void:
+	if holo_busy:
+		return
 	match state:
 		State.SCENE:
 			match scene:
@@ -411,11 +437,10 @@ func _submit_trajectory() -> void:
 	else:
 		_mark("vy", false)
 	if res["ok"]:
-		space.alarm_active = true
-		sfx.play("warn")
-		_scene_done("ПРОГНОЗ ПОСТРОЕН: курс обломка проходит через позицию корабля!")
+		_feedback("Импульс сохраняется — прогноз верный. Смотрите голограмму курса…", C_OK)
 	else:
-		_wrong(res["msg"] + "\nНа радаре — ваш прогноз (жёлтый): он не сходится с законом сохранения импульса.")
+		_wrong(res["msg"] + "\nНа голограмме и радаре — ваш прогноз (жёлтый): он не сходится с законом сохранения импульса.")
+	_holo_prediction(float(vx), float(vy), res["ok"])
 
 
 func _accept(name: String, v: float) -> void:
@@ -438,6 +463,7 @@ func _wrong(msg: String) -> void:
 	space.flash_alarm()
 	mistakes += 1
 	total_mistakes += 1
+	link.event("error", msg.get_slice("\n", 0))
 	if shields > 0:
 		shields -= 1
 		_feedback("Запасной сканер сработал — время не потеряно.\n" + msg, C_GOLD)
@@ -459,6 +485,7 @@ func _show_hint(announce: bool) -> void:
 func _scene_done(msg: String) -> void:
 	state = State.CRATE
 	sfx.play("success")
+	link.event("ok", msg)
 	_radio("БОРТОВОЙ КОМПЬЮТЕР: " + msg, C_OK)
 	_feedback(msg, C_OK)
 	var my := _flow
@@ -530,6 +557,7 @@ func _open_crate() -> void:
 	space.crate_burst(rc)
 	sfx.play("reveal")
 	_apply_reward(reward)
+	link.event("crate", "%s — %s. %s" % [reward["name"], Mission.RARITY[reward["rarity"]]["title"], reward["desc"]])
 	var next := "ДАЛЕЕ: СЦЕНА %d · %s" % [scene + 1, STEPS[scene]]
 	crate_btns.add_child(_button(next, _after_crate))
 
@@ -558,32 +586,191 @@ func _after_crate() -> void:
 		_cinematic()
 
 
-## Fast-forward to the collision of A and B, then the debris starts towards the ship.
+## Momentum vector (t·m/s, radar axes) → world offset of its 3D arrow.
+func _mw(p: Vector2) -> Vector3:
+	if p.length() < 0.001:
+		return Vector3.ZERO
+	return space.dir_world(p) * p.length() * MOM_K
+
+
+## Grows a 3D arrow from `from` to `to` over `dur` seconds (the tween dies with the arrow).
+func _grow(a: Node3D, from: Vector3, to: Vector3, dur: float) -> void:
+	space.place_arrow(a, from, from.lerp(to, 0.02))
+	var tw := create_tween().bind_node(a).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_method(func(k: float) -> void: space.place_arrow(a, from, from.lerp(to, k)), 0.02, 1.0, dur)
+
+
+func _tag(pos: Vector3, text: String, color: Color, off: Vector2 = Vector2(10, -8)) -> void:
+	space.tags.append({"pos": pos, "text": text, "color": color, "off": off})
+
+
+func _wait(sec: float, my: int) -> bool:
+	await get_tree().create_timer(sec).timeout
+	return my == _flow
+
+
+## Scene 3: the textbook drawing comes alive. Above the radar plane: p_A, p_B, their sum (the parallelogram)
+## and the player's answer (m_A + m_B)·v. Right answer: the arrows coincide and the course runs into the ship.
+func _holo_prediction(vx: float, vy: float, ok: bool) -> void:
+	var my := _flow
+	holo_busy = true
+	space.clear_holo()
+	var c3: Vector3 = space.to_world(Vector2.ZERO)
+	var pa := Vector2(float(got["px"]), 0.0)
+	var pb := Vector2(0.0, float(got["py"]))
+	var mass := float(got["mA"]) + float(got["mB"])
+	var guess := Vector2(vx, vy) * mass
+	radar_panel.visible = false
+	radio_panel.visible = false
+	bottom_bar.visible = false
+	space.ext_shift = 15.0
+	space.tactical(c3.lerp(space.ship.position, 0.45), 26.0, 44.0, 0.0, 0.015)
+	sfx.play("scan")
+	if not await _wait(0.9, my):
+		return
+	var a1: Node3D = space.make_arrow(C_A)
+	_grow(a1, c3, c3 + _mw(pa), 0.6)
+	_tag(c3 + _mw(pa), "p_A = %s" % _fmt(pa.x), C_A)
+	sfx.play("tick")
+	if not await _wait(0.5, my):
+		return
+	var a2: Node3D = space.make_arrow(C_B)
+	_grow(a2, c3, c3 + _mw(pb), 0.6)
+	_tag(c3 + _mw(pb), "p_B = %s" % _fmt(pb.y), C_B)
+	sfx.play("tick")
+	if not await _wait(0.6, my):
+		return
+	var l1: Node3D = space.make_line(Color(0.7, 0.85, 1.0), 0.05, 0.55)
+	var l2: Node3D = space.make_line(Color(0.7, 0.85, 1.0), 0.05, 0.55)
+	_grow(l1, c3 + _mw(pa), c3 + _mw(pa + pb), 0.4)
+	_grow(l2, c3 + _mw(pb), c3 + _mw(pa + pb), 0.4)
+	if not await _wait(0.45, my):
+		return
+	var sum: Node3D = space.make_arrow(Color(0.85, 0.95, 1.0), 0.26)
+	_grow(sum, c3, c3 + _mw(pa + pb), 0.6)
+	_tag(c3 + _mw(pa + pb), "p_A + p_B", Color(0.85, 0.95, 1.0), Vector2(14, -14))
+	sfx.play("tick")
+	if not await _wait(0.8, my):
+		return
+	var yours: Node3D = space.make_arrow(C_GOLD if not ok else C_ALARM, 0.16)
+	_grow(yours, c3, c3 + _mw(guess), 0.7)
+	_tag(c3 + _mw(guess), "ваш ответ: (m_A + m_B)·v", C_GOLD if not ok else C_ALARM, Vector2(14, 14))
+	sfx.play("scan")
+	if not await _wait(0.9, my):
+		return
+	if ok:
+		# the course of the debris: from C straight through the ship
+		var course: Node3D = space.make_line(C_ALARM, 0.09, 0.8)
+		var dir: Vector3 = space.dir_world(pa + pb)
+		_grow(course, c3, c3 + dir * ((space.ship.position - c3).length() + 8.0), 1.1)
+		_tag(space.ship.position, "«ТҰЛПАР» НА КУРСЕ ОБЛОМКА!", C_ALARM, Vector2(-260, 34))
+		space.alarm_active = true
+		sfx.play("warn")
+		if not await _wait(2.4, my):
+			return
+	else:
+		_tag(c3, "стрелки не совпали: импульс не сохранился", C_GOLD, Vector2(-150, -26))
+		if not await _wait(2.6, my):
+			return
+	space.clear_holo()
+	space.ext_shift = 0.0
+	space.set_exterior(false)
+	_show_play_panels(true)
+	holo_busy = false
+	if ok:
+		_scene_done("ПРОГНОЗ ПОСТРОЕН: курс обломка проходит через позицию корабля!")
+
+
+## After scene 3: a freeze frame shows the momenta on the bodies, the parallelogram at C,
+## then the asteroids hit, stick together and the debris carries the total momentum towards the ship.
 func _cinematic() -> void:
 	state = State.CINEMA
 	var my := _flow
-	hud.visible = true
-	_show_play_panels(true)
-	_clear(comp_box)
-	comp_box.add_child(_label("ПРОГНОЗ", 22, C_ACCENT))
-	comp_box.add_child(_label("Ускоренная перемотка: наблюдаем столкновение A и B.", 16, C_TEXT, true))
-	space.aim(Vector2.ZERO, 1.2)
-	_radio("БОРТОВОЙ КОМПЬЮТЕР: Перемотка ×%d. Смотрите в окно." % int(maxf(t_ab / 3.2, 1.0)), C_ACCENT)
+	hud.visible = false
+	space.clear_holo()
+	var c3: Vector3 = space.to_world(Vector2.ZERO)
+	var pa := Vector2(float(got.get("px", Mission.mass_t("A") * 18.0)), 0.0)
+	var pb := Vector2(0.0, float(got.get("py", Mission.mass_t("B") * 12.0)))
+	space.ext_shift = 0.0
+	space.tactical(c3.lerp(space.ship.position, 0.22), 26.0, 42.0, 0.0, 0.02)
+	_letterbox(true, "УСКОРЕННАЯ ПЕРЕМОТКА ×%d" % int(maxf((t_ab - 16.0) / 2.4, 1.0)))
 	var tw := create_tween()
-	tw.tween_property(self, "t_ab", 0.0, 3.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tw.tween_property(self, "t_ab", 16.0, 2.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await tw.finished
+	if my != _flow:
+		return
+	# freeze frame: momentum arrows on the bodies
+	_caption("СТОП-КАДР · ИМПУЛЬСЫ ЗА 16 СЕКУНД ДО УДАРА")
+	sfx.play("scan")
+	var wa: Vector3 = space.rock_a.position
+	var wb: Vector3 = space.rock_b.position
+	var a1: Node3D = space.make_arrow(C_A)
+	var a2: Node3D = space.make_arrow(C_B)
+	_grow(a1, wa, wa + _mw(pa), 0.6)
+	_grow(a2, wb, wb + _mw(pb), 0.6)
+	_tag(wa + _mw(pa), "p_A = m_A·v_A", C_A)
+	_tag(wb + _mw(pb), "p_B = m_B·v_B", C_B)
+	if not await _wait(1.5, my):
+		return
+	# copies slide to C, tail to tail, and close the parallelogram
+	_caption("ИМПУЛЬС — ВЕКТОР: СКЛАДЫВАЕМ ПО ПРАВИЛУ ПАРАЛЛЕЛОГРАММА")
+	var ca: Node3D = space.make_arrow(Color(C_A, 0.8), 0.16)
+	var cb: Node3D = space.make_arrow(Color(C_B, 0.8), 0.16)
+	var oa := _mw(pa)
+	var ob := _mw(pb)
+	var slide := func(k: float) -> void:
+		var fa := wa.lerp(c3, k)
+		var fb := wb.lerp(c3, k)
+		space.place_arrow(ca, fa, fa + oa)
+		space.place_arrow(cb, fb, fb + ob)
+	var tws := create_tween().bind_node(ca).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tws.tween_method(slide, 0.0, 1.0, 1.0)
+	await tws.finished
+	if my != _flow:
+		return
+	var l1: Node3D = space.make_line(Color(0.7, 0.85, 1.0), 0.05, 0.5)
+	var l2: Node3D = space.make_line(Color(0.7, 0.85, 1.0), 0.05, 0.5)
+	_grow(l1, c3 + _mw(pa), c3 + _mw(pa + pb), 0.35)
+	_grow(l2, c3 + _mw(pb), c3 + _mw(pa + pb), 0.35)
+	if not await _wait(0.4, my):
+		return
+	cine_sum = space.make_arrow(C_ALARM, 0.3)
+	cine_sum_len = _mw(pa + pb).length()
+	_grow(cine_sum, c3, c3 + _mw(pa + pb), 0.6)
+	_tag(c3 + _mw(pa + pb) * 1.08, "p = p_A + p_B", C_ALARM)
+	sfx.play("tick")
+	_caption("ПОСЛЕ УДАРА ИМПУЛЬС ТОТ ЖЕ: p = (m_A + m_B)·v")
+	if not await _wait(1.8, my):
+		return
+	# unfreeze: impact
+	space.clear_holo()
+	cine_sum = space.make_arrow(C_ALARM, 0.3)
+	cine_sum.visible = false  # appears on the debris after the impact (see _process)
+	_caption("")
+	var tw2 := create_tween()
+	tw2.tween_property(self, "t_ab", 0.0, 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	await tw2.finished
 	if my != _flow:
 		return
 	merged = true
 	space.do_impact()
 	sfx.play("impact")
 	space.alarm_active = true
-	_radio("ЦУП: Столкновение! Обломок идёт прямо на вас — 40 секунд до пересечения!", C_ALARM)
-	var tw2 := create_tween()
-	tw2.tween_property(self, "tau", Mission.LEAD - Mission.MANEUVER_TIME, 2.6)
-	await tw2.finished
+	link.event("impact", "")
+	var course: Node3D = space.make_line(C_ALARM, 0.07, 0.55)
+	var dir: Vector3 = space.dir_world(pa + pb)
+	_grow(course, c3, c3 + dir * ((space.ship.position - c3).length() + 10.0), 1.4)
+	_tag(space.ship.position, "«ТҰЛПАР»", C_ACCENT, Vector2(-30, 34))
+	_caption("ОБЛОМОК НЕСЁТ ВЕСЬ ИМПУЛЬС — ПРЯМО НА «ТҰЛПАР»")
+	var tw3 := create_tween()
+	tw3.tween_property(self, "tau", Mission.LEAD - Mission.MANEUVER_TIME, 3.0)
+	await tw3.finished
 	if my != _flow:
 		return
+	cine_sum = null
+	space.clear_holo()
+	_letterbox(false)
+	_radio("ЦУП: Столкновение! Обломок идёт прямо на вас — 40 секунд до пересечения!", C_ALARM)
 	_start_maneuver()
 
 
@@ -654,6 +841,7 @@ func _launch() -> void:
 	var local: Vector3 = Basis(Vector3.UP, yaw).inverse() * w
 	space.dodge_side = 1.0 if local.x >= 0.0 else -1.0
 	_radio("ПИЛОТ: Запуск двигателей! Курс %d°, Δv %s м/с, до пересечения %d с." % [int(round(h)), _fmt(d, 2), int(ceil(t_left))], C_ACCENT)
+	link.event("launch", "курс %d°, Δv %s м/с" % [int(round(h)), _fmt(d, 2)])
 	_clear(comp_box)
 	comp_box.add_child(_label("ДВИГАТЕЛИ РАБОТАЮТ", 22, C_OK))
 	comp_box.add_child(_reading("Курс тяги", "%d°" % int(round(h))))
@@ -682,7 +870,7 @@ func _burn_step(delta: float) -> void:
 			space.shake(0.5)
 		if tau >= float(burn["t_close"]) + 2.5 and not burn["ended"]:
 			burn["ended"] = true
-			_win()
+			_replay()
 	elif tau >= float(burn["t_close"]) - 0.25 and not burn["ended"]:
 		burn["ended"] = true
 		_crash(Mission.explain_maneuver(burn["dv"], burn["heading"], burn["t_left"], fuel), burn["miss"])
@@ -693,6 +881,79 @@ func _timeout() -> void:
 	state = State.BURN
 	space.set_exterior(true, "dodge")
 	_crash("Время вышло: двигатели так и не включились. Решайте быстрее — с каждой секундой нужный Δv растёт (Δv = 60 м / t).", 0.0)
+
+
+## After a successful dodge: a slow-motion replay from above with the trails of the debris and the ship,
+## the 60 m danger zone and the closest-approach distance.
+func _replay() -> void:
+	state = State.REPLAY
+	var my := _flow
+	hud.visible = false
+	var t_close := float(burn["t_close"])
+	var tau0 := float(burn["tau0"])
+	var vec: Vector2 = burn["vec"]
+	var close_ship: Vector2 = Mission.ship0() + vec * (t_close - tau0)
+	var close_deb := Mission.debris_pos(t_close)
+	var mid: Vector3 = space.to_world((close_ship + close_deb) / 2.0)
+	replay_from = t_close - 8.0
+	tau = replay_from
+	ship_off = vec * maxf(0.0, tau - tau0)
+	_sync()
+	space.clear_holo()
+	space.show_danger_ring(true)
+	space.ext_shift = 0.0
+	space.tactical(mid, 13.0, 19.0, 0.45, 0.05)
+	_letterbox(true, "● ПОВТОР")
+	var tw := create_tween()
+	tw.tween_property(self, "tau", t_close - 1.4, 2.6)
+	await tw.finished
+	if my != _flow:
+		return
+	_caption("● ПОВТОР · ЗАМЕДЛЕНИЕ ×8")
+	var tw2 := create_tween()
+	tw2.tween_property(self, "tau", t_close, 1.8).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_SINE)
+	await tw2.finished
+	if my != _flow:
+		return
+	# closest approach: distance between the debris centre and the ship
+	var miss := float(burn["miss"])
+	var gap: Node3D = space.make_line(C_OK, 0.06, 0.95)
+	var wd: Vector3 = space.to_world(close_deb)
+	var ws: Vector3 = space.to_world(close_ship)
+	space.place_arrow(gap, wd, ws)
+	_tag(wd.lerp(ws, 0.5) + Vector3(0, 0.4, 0), "%d м  ≥  60 м ✓" % int(round(miss)), C_OK)
+	_tag(wd + Vector3(0, 0, -Mission.SAFE * 0.1 - 0.8), "опасная зона 60 м", Color(1.0, 0.45, 0.4))
+	sfx.play("whoosh")
+	space.shake(0.4)
+	if not await _wait(1.3, my):
+		return
+	_caption("● ПОВТОР · ПРОМАХ %d м — ЭКИПАЖ ЦЕЛ" % int(round(miss)))
+	var tw3 := create_tween()
+	tw3.tween_property(self, "tau", t_close + 4.0, 2.4).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_SINE)
+	await tw3.finished
+	if my != _flow:
+		return
+	space.clear_holo()
+	_letterbox(false)
+	_win()
+
+
+func _replay_trails() -> void:
+	if burn.is_empty():
+		return
+	var tau0 := float(burn["tau0"])
+	var vec: Vector2 = burn["vec"]
+	var deb := PackedVector3Array()
+	var shp := PackedVector3Array()
+	var steps := 40
+	for i in steps + 1:
+		var t := lerpf(replay_from, tau, float(i) / steps)
+		deb.append(space.to_world(Mission.debris_pos(t)))
+		shp.append(space.to_world(Mission.ship0() + vec * maxf(0.0, t - tau0)))
+	space.set_trails([
+		{"pts": deb, "color": Color(1.0, 0.35, 0.3, 0.9), "width": 1.2},
+		{"pts": shp, "color": Color(C_ACCENT, 0.95), "width": 0.35},
+	])
 
 
 func _crash(why: String, miss: float) -> void:
@@ -736,8 +997,16 @@ func _process(delta: float) -> void:
 			tau += delta
 			if not burn.is_empty():
 				ship_off = burn["vec"] * (tau - float(burn["tau0"]))
+		State.REPLAY:
+			ship_off = burn["vec"] * maxf(0.0, tau - float(burn["tau0"]))
+			_replay_trails()
+		State.CINEMA:
+			if merged and cine_sum and is_instance_valid(cine_sum):
+				var p: Vector3 = space.debris.position
+				space.place_arrow(cine_sum, p, p + space.dir_world(Mission.debris_v()) * cine_sum_len)
 	_sync()
 	_update_hud()
+	_update_link_ui()
 
 
 func _sync() -> void:
@@ -841,6 +1110,36 @@ func _win() -> void:
 	row.add_child(_button("ИГРАТЬ СНОВА", _new_game))
 	row.add_child(_button("В МЕНЮ", _show_menu))
 	v.add_child(row)
+	link.event("win", "Промах %d м, звёзд: %d из 3." % [int(round(float(burn.get("miss", 0.0)))), stars])
+	_show_dart_card(_flow)
+
+
+## "This is not science fiction": the real DART mission, shown after the win.
+func _show_dart_card(my: int) -> void:
+	await get_tree().create_timer(1.4).timeout
+	if my != _flow:
+		return
+	var p := PanelContainer.new()
+	p.position = Vector2(24, 24)
+	overlay.add_child(p)
+	var v := _vbox(6)
+	p.add_child(v)
+	v.add_child(_label("ЭТО НЕ ФАНТАСТИКА", 20, C_ACCENT))
+	var t1 := _label("26 сентября 2022 года зонд NASA DART специально врезался в астероид Диморф, чтобы изменить его движение.", 15, C_TEXT, true)
+	t1.custom_minimum_size = Vector2(480, 0)
+	v.add_child(t1)
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", 14)
+	r.add_child(_label("11 ч 55 мин", 26, C_DIM))
+	r.add_child(_label("→", 26, C_GOLD))
+	r.add_child(_label("11 ч 23 мин", 26, C_GOLD))
+	v.add_child(r)
+	var t2 := _label("Так сократился период обращения Диморфа. Первая попытка человечества сдвинуть небесное тело — на той же физике импульса, что в этой игре.", 14, C_DIM, true)
+	t2.custom_minimum_size = Vector2(480, 0)
+	v.add_child(t2)
+	p.reset_size()
+	p.modulate.a = 0.0
+	create_tween().tween_property(p, "modulate:a", 1.0, 0.7)
 
 
 func _lose(kind: String, why: String, miss: float) -> void:
@@ -848,8 +1147,12 @@ func _lose(kind: String, why: String, miss: float) -> void:
 	_flow += 1
 	_radio_gen += 1
 	hud.visible = false
+	holo_busy = false
+	space.clear_holo()
+	_letterbox(false)
 	space.alarm_active = false
 	sfx.play("error")
+	link.event("lose", "Время вышло — астероиды столкнулись." if kind == "time" else why)
 	_clear(overlay)
 	overlay.visible = true
 	var p := _anchored_panel(overlay, Vector2(620, 0), false)
@@ -859,6 +1162,8 @@ func _lose(kind: String, why: String, miss: float) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
 	if kind == "time":
+		space.ext_shift = 0.0
+		space.set_exterior(false)
 		v.add_child(_label("АСТЕРОИДЫ СТОЛКНУЛИСЬ", 32, C_ALARM, false, true))
 		v.add_child(_label("Прогноз не успели построить, и обломок застал корабль врасплох. Делите работу: Пилот диктует данные, Учёный считает по формулам.", 17, C_TEXT, true, true))
 		row.add_child(_button("ПОВТОРИТЬ МИССИЮ", _new_game))
@@ -891,6 +1196,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if k.keycode == KEY_F1:
 		_open_terminal()
+	elif k.keycode == KEY_F2 and hud.visible:
+		_toggle_qr_popup()
 
 
 func _open_terminal() -> void:
@@ -925,6 +1232,27 @@ func _build_ui() -> void:
 	red_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	red_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(red_flash)
+	# cinematic letterbox with a caption
+	cine = _full(root)
+	cine_top = ColorRect.new()
+	cine_top.color = Color.BLACK
+	cine_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	cine_top.offset_bottom = 0
+	cine_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cine.add_child(cine_top)
+	cine_bottom = ColorRect.new()
+	cine_bottom.color = Color.BLACK
+	cine_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	cine_bottom.offset_top = 0
+	cine_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cine.add_child(cine_bottom)
+	cine_caption = _label("", 20, Color(0.92, 0.97, 1.0), false, true)
+	cine_caption.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	cine_caption.offset_top = -58
+	cine_caption.offset_bottom = -14
+	cine_caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cine.add_child(cine_caption)
+	cine.visible = false
 	_build_hud()
 
 
@@ -1025,6 +1353,18 @@ func _build_hud() -> void:
 	bottom_bar.add_theme_constant_override("separation", 10)
 	hud.add_child(bottom_bar)
 	bottom_bar.add_child(_button("НАУЧНЫЙ ТЕРМИНАЛ (F1)", _open_terminal, 16))
+	if link.is_running():
+		bottom_bar.add_child(_button("QR ДЛЯ ТЕЛЕФОНА (F2)", _toggle_qr_popup, 16))
+		var st := _label("", 14, C_DIM)
+		st.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		st.add_to_group("link_status")
+		bottom_bar.add_child(st)
+	qr_popup = _qr_panel()
+	qr_popup.set_anchors_preset(Control.PRESET_CENTER)
+	qr_popup.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	qr_popup.grow_vertical = Control.GROW_DIRECTION_BOTH
+	qr_popup.visible = false
+	hud.add_child(qr_popup)
 
 
 func _show_menu() -> void:
@@ -1034,15 +1374,24 @@ func _show_menu() -> void:
 	hud.visible = false
 	overlay.visible = false
 	merged = false
+	holo_busy = false
 	tau = 0.0
 	ship_off = Vector2.ZERO
 	t_ab = Mission.AB_TIME
 	space.reset()
 	space.set_exterior(true, "orbit")
-	space.ext_shift = -5.2
+	space.ext_shift = -3.2
+	_letterbox(false)
 	sfx.start_ambient()
 	_clear(menu)
 	menu.visible = true
+	var qp := _qr_panel()
+	qp.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	qp.offset_right = -24
+	qp.offset_bottom = -24
+	qp.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	qp.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	menu.add_child(qp)
 	var shade := ColorRect.new()
 	shade.color = Color(0.0, 0.02, 0.05, 0.74)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
@@ -1053,7 +1402,7 @@ func _show_menu() -> void:
 	box.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	box.offset_left = 64
 	box.offset_right = 596
-	box.offset_top = 64
+	box.offset_top = 40
 	box.offset_bottom = -24
 	menu.add_child(box)
 	box.add_child(_label("КООПЕРАТИВНАЯ ФИЗИЧЕСКАЯ МИССИЯ ДЛЯ ДВОИХ", 15, C_DIM))
@@ -1061,7 +1410,7 @@ func _show_menu() -> void:
 	box.add_child(_label("Два астероида. Одно столкновение. Один шанс рассчитать курс.", 19, C_TEXT, true))
 	box.add_child(_gap(4))
 	box.add_child(_label("ПИЛОТ — за этим компьютером: окно, сканер, радар, двигатели. Формул у него нет.", 16, C_TEXT, true))
-	box.add_child(_label("УЧЁНЫЙ — второй игрок: научный терминал на телефоне или втором ноутбуке — справочник, плотности, калькулятор.", 16, C_TEXT, true))
+	box.add_child(_label("УЧЁНЫЙ — второй игрок: научный терминал на телефоне — справочник, плотности, калькулятор. Наведите камеру на QR-код справа: телефон будет на связи с кораблём.", 16, C_TEXT, true))
 	box.add_child(_label("Говорите вслух: теория у Учёного, практика — у Пилота.", 16, C_GOLD, true))
 	box.add_child(_gap(6))
 	box.add_child(_button("НАЧАТЬ МИССИЮ", _new_game))
@@ -1097,7 +1446,16 @@ func _show_howto() -> void:
 
 
 func _draw_markers() -> void:
-	if state == State.MENU or state == State.LOSE or state == State.WIN:
+	var font := markers.get_theme_default_font()
+	# 3D labels of the hologram / cinematic / replay
+	for tg in space.tags:
+		var sp0: Dictionary = space.screen_of(Vector2.ZERO, tg["pos"])
+		if not sp0["on"]:
+			continue
+		var tp: Vector2 = sp0["pos"] + tg.get("off", Vector2(10, -8))
+		markers.draw_string_outline(font, tp, tg["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, 6, Color(0, 0, 0, 0.85))
+		markers.draw_string(font, tp, tg["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, tg["color"])
+	if state in [State.MENU, State.LOSE, State.WIN, State.CINEMA, State.REPLAY] or holo_busy:
 		return
 	var vp := markers.get_viewport_rect().size
 	if not space.exterior:
@@ -1106,7 +1464,6 @@ func _draw_markers() -> void:
 		markers.draw_arc(c, 22.0, 0, TAU, 32, col, 1.0)
 		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
 			markers.draw_line(c + d * 28.0, c + d * 40.0, col, 1.0)
-	var font := markers.get_theme_default_font()
 	var ship := Mission.ship0() + ship_off
 	var items: Array = []
 	if not merged:
@@ -1198,6 +1555,99 @@ func _make_theme() -> Theme:
 	sep.thickness = 1
 	t.set_stylebox("separator", "HSeparator", sep)
 	return t
+
+
+# ================================================================ cinematic + phone link UI
+
+func _letterbox(on: bool, caption: String = "") -> void:
+	cine_caption.text = caption
+	if on:
+		cine.visible = true
+		var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(cine_top, "offset_bottom", 64.0, 0.5)
+		tw.tween_property(cine_bottom, "offset_top", -72.0, 0.5)
+	else:
+		cine_top.offset_bottom = 0.0
+		cine_bottom.offset_top = 0.0
+		cine.visible = false
+
+
+func _caption(text: String) -> void:
+	cine_caption.text = text
+	cine_caption.visible_ratio = 0.0
+	create_tween().tween_property(cine_caption, "visible_ratio", 1.0, maxf(text.length() * 0.012, 0.1))
+
+
+func _link_state() -> Dictionary:
+	var before := scene <= 3 and not merged
+	return {
+		"state": STATE_NAMES[state], "scene": scene, "step": STEPS[clampi(scene, 1, 4) - 1],
+		"timer_title": "ДО СТОЛКНОВЕНИЯ A и B" if before else "ДО ПЕРЕСЕЧЕНИЯ С ОБЛОМКОМ",
+		"t_left": maxf(t_ab if before else Mission.LEAD - tau, 0.0),
+		"danger": space.alarm_active, "fuel": fuel, "mistakes": total_mistakes, "radio": last_radio,
+	}
+
+
+func _on_phone_connected() -> void:
+	if hud.visible:
+		_radio("ЦУП: Научный терминал Учёного подключён к кораблю. Связь есть!", C_OK)
+	sfx.play("success")
+
+
+func _toggle_qr_popup() -> void:
+	qr_popup.visible = not qr_popup.visible
+
+
+## "Scientist's phone" panel: QR code of the terminal served by the game, its address and the link status.
+func _qr_panel() -> PanelContainer:
+	var p := PanelContainer.new()
+	p.custom_minimum_size = Vector2(300, 0)
+	var v := _vbox(6)
+	p.add_child(v)
+	v.add_child(_label("ТЕЛЕФОН УЧЁНОГО", 16, C_ACCENT, false, true))
+	if not link.is_running() or link.url() == "":
+		v.add_child(_label("Откройте файл terminal/index.html на телефоне или втором компьютере.", 14, C_TEXT, true, true))
+		return p
+	var q := QrView.new()
+	q.custom_minimum_size = Vector2(196, 196)
+	q.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	q.text = link.url()
+	q.add_to_group("link_qr")
+	v.add_child(q)
+	var ul := _label(link.url(), 15, C_TEXT, false, true)
+	ul.add_to_group("link_url")
+	v.add_child(ul)
+	var st := _label("", 14, C_DIM, false, true)
+	st.add_to_group("link_status")
+	v.add_child(st)
+	v.add_child(_label("Наведите камеру телефона на код. Телефон и компьютер — в одной Wi-Fi сети (или раздайте интернет с телефона).", 12, C_DIM, true, true))
+	if link.addresses.size() > 1:
+		var b := _button("ДРУГОЙ АДРЕС", _next_link_address, 13)
+		b.custom_minimum_size = Vector2(0, 30)
+		v.add_child(b)
+	_link_online = not link.phone_online()  # force a refresh of the status labels
+	return p
+
+
+func _next_link_address() -> void:
+	link.next_address()
+	for q in get_tree().get_nodes_in_group("link_qr"):
+		q.text = link.url()
+	for l in get_tree().get_nodes_in_group("link_url"):
+		(l as Label).text = link.url()
+
+
+func _update_link_ui() -> void:
+	if not link.is_running():
+		return
+	var on: bool = link.phone_online()
+	if on == _link_online:
+		return
+	_link_online = on
+	for l in get_tree().get_nodes_in_group("link_status"):
+		var lb := l as Label
+		lb.text = "● УЧЁНЫЙ НА СВЯЗИ" if on else "○ телефон не подключён"
+		lb.add_theme_color_override("font_color", C_OK if on else C_DIM)
 
 
 # ================================================================ small helpers
@@ -1360,6 +1810,7 @@ func _clear(node: Node) -> void:
 
 
 func _radio(text: String, color: Color = Color(0.72, 0.9, 1.0)) -> void:
+	last_radio = text
 	var l := _label(text, 15, color, true)
 	l.visible_ratio = 0.0
 	radio_box.add_child(l)
@@ -1498,9 +1949,68 @@ func _debug_solve_until(n: int) -> void:
 		got["vy"] = 6.24
 
 
+## Test helper: waits until `cond` is true (or `timeout` seconds pass).
+func _until(cond: Callable, timeout: float) -> void:
+	var t0 := Time.get_ticks_msec()
+	while not cond.call() and Time.get_ticks_msec() - t0 < timeout * 1000.0:
+		await get_tree().process_frame
+
+
 func _take_shot() -> void:
 	var wait := 2.6
 	match shot_scene:
+		"link_hold":
+			wait = 14.0
+		"link_demo":  # for testing the phone: menu → scene 1 → a mistake → the impact cinematic
+			await get_tree().create_timer(12.0).timeout
+			_new_game()
+			_scan("A")
+			await get_tree().create_timer(8.0).timeout
+			(fields["mA"] as LineEdit).text = str(int(Mission.mass_t("A") * 8.0))
+			(fields["mB"] as LineEdit).text = "35343"
+			_submit_current()
+			await get_tree().create_timer(10.0).timeout
+			_debug_solve_until(4)
+			scene = 3
+			t_ab = 120.0
+			_cinematic()
+			wait = 30.0
+		"qr_popup":
+			_new_game()
+			await get_tree().create_timer(0.5).timeout
+			_toggle_qr_popup()
+			wait = 1.0
+		"s3_holo", "s3_holo_wrong":
+			_new_game()
+			_debug_solve_until(3)
+			_start_scene(3)
+			await get_tree().create_timer(0.6).timeout
+			var right := shot_scene == "s3_holo"
+			(fields["vx"] as LineEdit).text = "8,65" if right else "9"
+			(fields["vy"] as LineEdit).text = "6,24" if right else "6"
+			_submit_current()
+			wait = 6.2 if right else 5.0
+		"cine_freeze", "cine_par", "cine_impact":
+			_new_game()
+			_debug_solve_until(4)
+			scene = 3
+			t_ab = 200.0
+			_cinematic()
+			wait = {"cine_freeze": 3.9, "cine_par": 6.7, "cine_impact": 10.6}[shot_scene]
+		"replay", "win_dart":
+			_new_game()
+			_debug_solve_until(4)
+			_start_maneuver()
+			await get_tree().create_timer(0.3).timeout
+			(fields["heading"] as LineEdit).text = "126"
+			(fields["dv"] as LineEdit).text = "1,6"
+			_launch()
+			if shot_scene == "replay":
+				await _until(func() -> bool: return state == State.REPLAY and space.tags.size() > 0, 60.0)
+				wait = 0.5
+			else:
+				await _until(func() -> bool: return state == State.WIN, 60.0)
+				wait = 2.6
 		"menu":
 			wait = 2.0
 		"howto":
@@ -1570,7 +2080,10 @@ func _take_shot() -> void:
 			(fields["heading"] as LineEdit).text = "126"
 			(fields["dv"] as LineEdit).text = "1,6"
 			_launch()
-			wait = 12.4 if shot_scene == "burn" else 18.5
+			wait = 12.4
+			if shot_scene == "win":
+				await _until(func() -> bool: return state == State.WIN, 60.0)
+				wait = 1.0
 		"lose_hit":
 			_new_game()
 			_debug_solve_until(4)

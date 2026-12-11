@@ -88,6 +88,42 @@ select, .jr input { background: #01070d; color: var(--text); border: 1px solid v
 #hist div { padding: 3px 4px; border-bottom: 1px solid var(--line); cursor: pointer; color: var(--dim); }
 #hist div b { color: var(--gold); font-weight: 500; }
 .ask { border-left: 3px solid var(--gold); padding-left: 10px; }
+/* ---- live link with the ship (when the page is served by the game) ---- */
+.link { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; letter-spacing: .1em; font-weight: 700;
+  padding: 3px 9px; border-radius: 20px; border: 1px solid var(--line); color: var(--dim); margin-top: 6px; }
+.link::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+.link.on { color: var(--ok); border-color: rgba(77,255,153,.5); }
+.link.on::before { background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: blink 1.4s infinite; }
+.link.lost { color: var(--alarm); border-color: rgba(255,82,80,.5); }
+.link.lost::before { background: var(--alarm); }
+@keyframes blink { 50% { opacity: .35; } }
+#live { display: none; max-width: 820px; margin: 0 auto; padding: 4px 12px 8px; }
+#live.on { display: block; }
+#live .row1 { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+#live .sc { color: var(--accent); font-weight: 700; letter-spacing: .08em; font-size: 13px; }
+#live .tt { color: var(--dim); font-size: 11px; letter-spacing: .1em; text-align: right; }
+#live .tm { font-family: var(--mono); font-size: 24px; color: var(--ok); line-height: 1; }
+#live .tm.warn { color: var(--gold); }
+#live .tm.red { color: var(--alarm); animation: blink .8s infinite; }
+#live .rd { color: #b8e6ff; font-size: 13px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#alert { position: fixed; inset: 0; z-index: 50; display: none; flex-direction: column; align-items: center;
+  justify-content: center; text-align: center; padding: 24px; background: rgba(120,0,0,.9); }
+#alert.on { display: flex; animation: alertin .25s ease-out; }
+#alert.red { background: radial-gradient(circle, rgba(255,40,30,.92), rgba(70,0,0,.96)); }
+#alert.red.pulse { animation: alertin .25s ease-out, redpulse .5s 6 alternate; }
+#alert.green { background: radial-gradient(circle, rgba(20,160,90,.92), rgba(0,40,30,.97)); }
+#alert.gold { background: radial-gradient(circle, rgba(200,140,20,.92), rgba(50,30,0,.97)); }
+#alert.blue { background: radial-gradient(circle, rgba(20,110,170,.92), rgba(0,20,40,.97)); }
+#alert h3 { margin: 0 0 10px; font-size: 34px; letter-spacing: .06em; color: #fff; text-shadow: 0 0 18px rgba(0,0,0,.5); }
+#alert p { margin: 0; font-size: 18px; color: #fff; max-width: 520px; }
+#alert small { margin-top: 18px; color: rgba(255,255,255,.7); font-size: 13px; }
+@keyframes alertin { from { opacity: 0; transform: scale(1.06); } }
+@keyframes redpulse { to { background: radial-gradient(circle, rgba(255,90,60,.98), rgba(110,0,0,.98)); } }
+#toast { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 40; max-width: 92vw;
+  background: rgba(10,30,50,.96); border: 1px solid var(--accent); color: var(--text); border-radius: 8px;
+  padding: 8px 14px; font-size: 14px; display: none; }
+#toast.on { display: block; animation: alertin .2s ease-out; }
+.fact { border-left: 3px solid var(--accent); padding-left: 10px; }
 @media (max-width: 520px) { h1 { font-size: 25px; } .jr { grid-template-columns: 1fr; } .f { font-size: 15px; } }
 </style>
 </head>
@@ -95,8 +131,12 @@ select, .jr input { background: #01070d; color: var(--text); border: 1px solid v
 <header>
   <div class="kicker">Кооперативная физическая миссия · роль: Учёный</div>
   <h1>LAST VECTOR <small>· научный терминал</small></h1>
+  <span class="link" id="link">АВТОНОМНЫЙ РЕЖИМ</span>
 </header>
-<nav><div class="tabs" id="tabs">
+<nav><div id="live"><div class="row1"><span class="sc" id="lsc">СВЯЗЬ С КОРАБЛЁМ</span>
+  <div><div class="tt" id="ltt"></div><div class="tm" id="ltm">--:--</div></div></div>
+  <div class="rd" id="lrd"></div></div>
+<div class="tabs" id="tabs">
   <button data-s="brief" class="on">Брифинг</button>
   <button data-s="spec">1 · Спектры</button>
   <button data-s="mass">2 · Масса</button>
@@ -299,6 +339,10 @@ select, .jr input { background: #01070d; color: var(--text); border: 1px solid v
       <tr><th>Нужно Δv, м/с</th><td>1,5</td><td>1,71</td><td>2,0</td><td>2,4</td><td>3,0</td></tr>
     </table>
   </div>
+  <div class="card">
+    <span class="tag t">ЭТО НЕ ФАНТАСТИКА</span>
+    <p class="fact">26 сентября 2022 года зонд NASA <b>DART</b> специально врезался в астероид Диморф, чтобы изменить его движение. Период обращения Диморфа сократился с 11 ч 55 мин до <b>11 ч 23 мин</b>. Это первая в истории попытка сдвинуть небесное тело — и она основана на той же физике импульса, что в этой игре.</p>
+  </div>
 </section>
 
 <!-- ===================================================== LOG -->
@@ -311,6 +355,9 @@ select, .jr input { background: #01070d; color: var(--text); border: 1px solid v
   </div>
 </section>
 </main>
+
+<div id="alert"><h3 id="ah"></h3><p id="ap"></p><small>нажмите, чтобы закрыть</small></div>
+<div id="toast"></div>
 
 <div id="calc"><div class="in">
   <div id="hist"></div>
@@ -649,7 +696,127 @@ const startTab = document.querySelector(`#tabs button[data-s="${location.hash.sl
 if (startTab) startTab.click();
 drawAll();
 requestAnimationFrame(drawCol);
-window.LV = { calc, MATERIALS };  // for automated checks
+
+// ===== Live link with the ship =====
+// When the game serves this page (QR code in the game), the terminal polls /state and reacts to events:
+// the phone flashes, buzzes and opens the right section. Opened as a file, it simply works offline.
+const LIVE = { lastId: -1, tLeft: 0, at: 0, state: "", fails: 0, beep: -1, audio: null, alertTimer: 0 };
+const TAB_OF_SCENE = { 1: "spec", 2: "mom", 3: "hit", 4: "man" };
+const TAB_NAME = { spec: "Спектры", mom: "Импульс", hit: "Удар", man: "Манёвр" };
+
+function sound(kind) {
+  try {
+    if (!LIVE.audio) LIVE.audio = new (window.AudioContext || window.webkitAudioContext)();
+    const ac = LIVE.audio, t = ac.currentTime;
+    const tone = (f1, f2, start, dur, type = "square", vol = 0.12) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = type; o.frequency.setValueAtTime(f1, t + start); o.frequency.linearRampToValueAtTime(f2, t + start + dur);
+      g.gain.setValueAtTime(vol, t + start); g.gain.exponentialRampToValueAtTime(0.0001, t + start + dur);
+      o.connect(g); g.connect(ac.destination); o.start(t + start); o.stop(t + start + dur + 0.02);
+    };
+    if (kind === "alarm") for (let k = 0; k < 4; k++) tone(880, 440, k * 0.36, 0.32, "sawtooth", 0.16);
+    else if (kind === "error") tone(140, 90, 0, 0.35, "square", 0.14);
+    else if (kind === "ok") { tone(660, 660, 0, 0.12, "triangle"); tone(990, 990, 0.12, 0.2, "triangle"); }
+    else if (kind === "win") [523, 659, 784, 1046].forEach((f, k) => tone(f, f, k * 0.14, 0.35, "triangle", 0.14));
+    else if (kind === "tick") tone(1200, 1200, 0, 0.06, "square", 0.08);
+    else if (kind === "radio") tone(1500, 1100, 0, 0.07, "square", 0.05);
+  } catch (e) { /* sound is optional */ }
+}
+const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} };
+
+function alertBox(cls, title, text, ms = 3600) {
+  const a = $("alert");
+  a.className = "on " + cls;
+  $("ah").textContent = title; $("ap").textContent = text;
+  clearTimeout(LIVE.alertTimer);
+  LIVE.alertTimer = setTimeout(() => { a.className = ""; }, ms);
+}
+$("alert").addEventListener("click", () => { $("alert").className = ""; });
+function toast(text) {
+  const t = $("toast"); t.textContent = text; t.className = "on";
+  clearTimeout(t._h); t._h = setTimeout(() => { t.className = ""; }, 3200);
+}
+function openTab(id) {
+  const b = document.querySelector(`#tabs button[data-s="${id}"]`);
+  if (b && !b.classList.contains("on")) b.click();
+}
+
+function onEvent(e) {
+  switch (e.type) {
+    case "scene": {
+      const tab = TAB_OF_SCENE[+e.text] || "brief";
+      openTab(tab); sound("ok");
+      toast(`Пилот на сцене ${e.text}: открыт раздел «${TAB_NAME[tab] || "Брифинг"}»`);
+      break;
+    }
+    case "error": sound("error"); buzz([180, 80, 180]);
+      alertBox("red", "ОШИБКА · −15 с", e.text || "Бортовой компьютер не принял ответ.", 2600); break;
+    case "ok": sound("ok"); buzz(60); toast("✓ " + (e.text || "Ответ принят")); break;
+    case "crate": sound("win"); buzz([50, 50, 50]);
+      alertBox("gold", "КОНТЕЙНЕР СНАБЖЕНИЯ", e.text, 2600); break;
+    case "impact": sound("alarm"); buzz([400, 120, 400, 120, 900]);
+      alertBox("red pulse", "СТОЛКНОВЕНИЕ!", "A и B слиплись. Обломок идёт на корабль: 40 секунд. Курс тяги ⟂ обломку, Δv ≥ 60 м / t!", 4200);
+      openTab("man"); break;
+    case "launch": sound("ok"); toast("Пилот запустил двигатели: " + e.text); break;
+    case "win": sound("win"); buzz([80, 60, 80, 60, 300]);
+      alertBox("green", "COLLISION AVOIDED", "Миссия выполнена. " + (e.text || ""), 6000); break;
+    case "lose": sound("error"); buzz(600);
+      alertBox("red", "МИССИЯ ПРОВАЛЕНА", e.text || "", 5000); break;
+    case "start": openTab("brief"); toast("Миссия началась. Ждём данные сканера от Пилота."); break;
+    case "phone": break;
+  }
+}
+
+function renderLive(s) {
+  $("live").classList.add("on");
+  const name = { menu: "КОРАБЛЬ В МЕНЮ", win: "МИССИЯ ВЫПОЛНЕНА", lose: "МИССИЯ ПРОВАЛЕНА", replay: "ПОВТОР" }[s.state];
+  $("lsc").textContent = name || `СЦЕНА ${Math.min(s.scene, 4)} · ${s.step}`;
+  $("ltt").textContent = s.state === "menu" ? "" : s.timer_title;
+  $("lrd").textContent = s.radio || "";
+  LIVE.tLeft = s.t_left; LIVE.at = performance.now(); LIVE.state = s.state;
+}
+function tickLive() {
+  if (!$("live").classList.contains("on")) return;
+  const running = LIVE.state === "scene" || LIVE.state === "maneuver";
+  let t = LIVE.tLeft - (running ? (performance.now() - LIVE.at) / 1000 : 0);
+  t = Math.max(0, t);
+  const el = $("ltm");
+  if (LIVE.state === "menu") { el.textContent = "--:--"; el.className = "tm"; return; }
+  const s = Math.ceil(t);
+  el.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  const crit = LIVE.state === "maneuver" || (running && t < 60);
+  el.className = "tm" + (crit ? " red" : running && t < 180 ? " warn" : "");
+  if (LIVE.state === "maneuver" && s <= 10 && s !== LIVE.beep) { LIVE.beep = s; sound("tick"); buzz(40); }
+}
+setInterval(tickLive, 200);
+
+async function poll() {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 1500);
+  try {
+    const r = await fetch("/state", { cache: "no-store", signal: ctl.signal });
+    if (!r.ok) throw new Error("http " + r.status);
+    const s = await r.json();
+    LIVE.fails = 0;
+    const chip = $("link"); chip.className = "link on"; chip.textContent = "НА СВЯЗИ С КОРАБЛЁМ";
+    if (LIVE.lastId < 0) LIVE.lastId = s.last_id;  // do not replay old events after (re)connecting
+    for (const e of s.events) if (e.id > LIVE.lastId) { LIVE.lastId = e.id; onEvent(e); }
+    renderLive(s);
+  } catch (err) {
+    LIVE.fails++;
+    if (LIVE.fails >= 3 && LIVE.lastId >= 0) { const chip = $("link"); chip.className = "link lost"; chip.textContent = "СВЯЗЬ ПОТЕРЯНА…"; }
+  } finally { clearTimeout(to); }
+}
+function startLive() {
+  if (!/^https?:$/.test(location.protocol)) return;  // opened as a file: offline mode
+  fetch("/state", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((s) => {
+    if (!s || !("last_id" in s)) return;  // a normal web host (itch.io, Pages): offline mode
+    alertBox("blue", "СВЯЗЬ С КОРАБЛЁМ", "Терминал подключён к «Тұлпару». Нажмите, чтобы включить звук и вибрацию тревоги.", 60000);
+    $("alert").addEventListener("click", () => sound("ok"), { once: true });
+    poll(); setInterval(poll, 350);
+  }).catch(() => {});
+}
+startLive();
+window.LV = { calc, MATERIALS, onEvent, renderLive };  // for automated checks
 </script>
 </body>
 </html>
