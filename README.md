@@ -67,6 +67,16 @@ godot --path . -- --shot=shots/s4.png --scene=s4_preview
 - новые: `qr_popup, s3_holo, s3_holo_wrong, cine_freeze, cine_par, cine_impact, replay, win_dart`;
 - `link_demo` — для проверки телефона: игра сама проходит меню, ошибку и удар, пока телефон подключён.
 
+## Сборка exe
+
+Нужны шаблоны экспорта Godot 4.7.2 (в редакторе: Editor → Manage Export Templates). Настройки уже лежат в `export_presets.cfg`:
+
+```
+godot --headless --path . --export-release "Windows Desktop" export/LAST_VECTOR/LAST_VECTOR.exe
+```
+
+После экспорта скопируйте папку `terminal/` **рядом с exe**: она не входит в pck, а игра отдаёт её телефону. Папка `export/` не попадает в git.
+
 ## Ассеты
 
 Модели собираются из примитивов в коде. Чужие файлы — только со свободными лицензиями:
