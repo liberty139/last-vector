@@ -9,6 +9,8 @@ const Radar = preload("res://scripts/radar.gd")
 const Spectrum = preload("res://scripts/spectrum.gd")
 const Link = preload("res://scripts/link.gd")
 const QrView = preload("res://scripts/qr_view.gd")
+const InstrumentSlider = preload("res://scripts/instrument_slider.gd")
+const CourseDial = preload("res://scripts/course_dial.gd")
 # Fonts: Exo 2 and JetBrains Mono, SIL Open Font License 1.1 (see assets/fonts and CREDITS.md)
 const FONT_UI_FILE = preload("res://assets/fonts/Exo2.ttf")
 const FONT_MONO_FILE = preload("res://assets/fonts/JetBrainsMono.ttf")
@@ -64,6 +66,8 @@ var _radio_gen := 0
 var _warn_tick := -1
 var link: Node
 var font_ui: Font
+var intro_on := false
+var _tick_ms := 0
 var font_mono: Font
 var last_radio := ""
 var holo_busy := false
@@ -96,6 +100,7 @@ var scan_box: VBoxContainer
 var countdown_label: Label
 var fields: Dictionary = {}
 var marks: Dictionary = {}
+var instruments: Dictionary = {}   # field name -> slider or dial bound to that field
 var crate_roll: Label
 var crate_rar: Label
 var crate_desc: Label
@@ -138,7 +143,7 @@ func _ready() -> void:
 
 # ================================================================ game flow
 
-func _new_game() -> void:
+func _new_game(with_intro := false) -> void:
 	_flow += 1
 	total_mistakes = 0
 	mission_time = 0.0
@@ -159,6 +164,80 @@ func _new_game() -> void:
 	_letterbox(false)
 	radar.trail = PackedVector2Array()
 	link.event("start")
+	if with_intro:
+		_intro()
+	else:
+		_start_scene(1)
+
+
+## Opening cutscene, ~9 s: A and B drift toward the meeting point, then a wide view of their courses
+## and the ship nearby. Any key or click skips it.
+func _intro() -> void:
+	state = State.CINEMA
+	intro_on = true
+	var my := _flow
+	hud.visible = false
+	menu.visible = false
+	overlay.visible = false
+	sfx.start_ambient()
+	_letterbox(true, "")
+	t_ab = Mission.AB_TIME + 60.0
+	var sun_dir := Basis.from_euler(Vector3(deg_to_rad(-28.0), deg_to_rad(35.0), 0.0)) * Vector3.FORWARD  # see space.gd
+	var shots := [
+		["A", "ОКОЛОЗЕМНАЯ ОРБИТА · АСТЕРОИД A", Mission.AB_TIME + 32.0, 3.0],
+		["B", "С ДРУГОЙ СТОРОНЫ — АСТЕРОИД B", Mission.AB_TIME, 3.0],
+	]
+	for sh in shots:
+		var key: String = sh[0]
+		var t_end: float = sh[2]
+		var p0: Vector3 = space.to_world(Mission.pos_before(key, t_ab))
+		var p1: Vector3 = space.to_world(Mission.pos_before(key, t_end))
+		var along := (p1 - p0).normalized()
+		var side := along.cross(Vector3.UP).normalized()
+		if side.dot(sun_dir) > 0.0:
+			side = -side  # stand on the sunlit side of the rock
+		var mid := p0.lerp(p1, 0.5)
+		space.free_cam(mid + side * 7.0 + Vector3.UP * 1.8 - along * 2.0, mid + along * 1.0, along * 0.4)
+		_caption(sh[1])
+		sfx.play("whoosh")
+		var tw := create_tween()
+		tw.tween_property(self, "t_ab", t_end, float(sh[3]))
+		await tw.finished
+		if my != _flow:
+			return
+	# wide view: both courses meet at C, and the ship is close to it
+	t_ab = Mission.AB_TIME
+	var c3: Vector3 = space.to_world(Vector2.ZERO)
+	var ra: Vector3 = space.rock_a.position
+	var rb: Vector3 = space.rock_b.position
+	var sp: Vector3 = space.ship.position
+	space.tactical(c3.lerp(sp, 0.35), 48.0, 92.0, 0.0, 0.01)
+	var la: Node3D = space.make_line(Color(C_A, 0.9), 0.35, 0.6)
+	var lb: Node3D = space.make_line(Color(C_B, 0.9), 0.35, 0.6)
+	_grow(la, ra, c3, 1.2)
+	_grow(lb, rb, c3, 1.2)
+	# the rocks themselves are kilometres away: label their courses inside the frame
+	_tag(c3.lerp(ra, 0.16), "курс астероида A", C_A)
+	_tag(c3.lerp(rb, 0.16), "курс астероида B", C_B)
+	_tag(c3, "точка встречи", C_ALARM)
+	_tag(sp, "«ТҰЛПАР»", C_ACCENT, Vector2(-30, 30))
+	_caption("КУРСЫ СХОДЯТСЯ · ДО СТОЛКНОВЕНИЯ 9 МИНУТ")
+	sfx.play("scan")
+	if not await _wait(2.6, my):
+		return
+	_caption("«ТҰЛПАР» СОВСЕМ РЯДОМ. КУДА ПОЛЕТИТ ОБЛОМОК?")
+	sfx.play("warn")
+	if not await _wait(2.4, my):
+		return
+	_end_intro()
+
+
+func _end_intro() -> void:
+	intro_on = false
+	space.clear_holo()
+	_letterbox(false)
+	t_ab = Mission.AB_TIME
+	space.set_exterior(false)
 	_start_scene(1)
 
 
@@ -212,6 +291,7 @@ func _build_scene_panel() -> void:
 	_clear(comp_box)
 	fields.clear()
 	marks.clear()
+	instruments.clear()
 	feedback = null
 	hint_label = null
 	scan_box = null
@@ -327,28 +407,88 @@ func _panel_trajectory() -> void:
 	comp_box.add_child(_reading("p_x", "%s т·м/с" % _fmt(got.get("px", 0.0))))
 	comp_box.add_child(_reading("p_y", "%s т·м/с" % _fmt(got.get("py", 0.0))))
 	comp_box.add_child(_sep())
-	comp_box.add_child(_field_row("vx", "v_x =", "м/с"))
-	comp_box.add_child(_field_row("vy", "v_y =", "м/с"))
+	comp_box.add_child(_label("Выставьте скорость обломка на шкалах (колесо мыши — точнее) или впишите число.", 13, C_DIM, true))
+	for k in ["vx", "vy"]:
+		comp_box.add_child(_field_row(k, "v_x =" if k == "vx" else "v_y =", "м/с"))
+		comp_box.add_child(_slider(k, -20.0, 20.0, 5.0, 1.0, 0.01, 0.05, 2, "м/с"))
 	comp_box.add_child(_button("ПОСТРОИТЬ ПРОГНОЗ", _submit_current, 17))
 
 
 func _panel_maneuver() -> void:
-	countdown_label = _label("00:40", 44, C_ALARM, false, true)
-	comp_box.add_child(_label("ДО ПЕРЕСЕЧЕНИЯ С ОБЛОМКОМ", 14, C_ALARM, false, true))
-	comp_box.add_child(countdown_label)
+	var cd := HBoxContainer.new()
+	cd.add_child(_label("ДО ПЕРЕСЕЧЕНИЯ\nС ОБЛОМКОМ", 14, C_ALARM))
+	cd.add_child(_spacer())
+	countdown_label = _label("00:40", 34, C_ALARM)
+	countdown_label.add_theme_font_override("font", font_mono)
+	cd.add_child(countdown_label)
+	comp_box.add_child(cd)
 	comp_box.add_child(_reading("Скорость обломка", "(%s; %s) м/с" % [_fmt(got.get("vx", 0.0), 2), _fmt(got.get("vy", 0.0), 2)]))
 	comp_box.add_child(_reading("Безопасная дистанция", "60 м"))
 	comp_box.add_child(_reading("Топливо", "Δv ≤ %s м/с" % _fmt(fuel, 2)))
 	comp_box.add_child(_sep())
-	comp_box.add_child(_field_row("heading", "Курс тяги", "°"))
+	# course: compass dial + exact field
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var dial := CourseDial.new()
+	dial.num_font = font_mono
+	row.add_child(dial)
+	var side := _vbox(6)
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side.alignment = BoxContainer.ALIGNMENT_CENTER
+	side.add_child(_label("КУРС ТЯГИ", 15, C_GOLD))
+	side.add_child(_label("Поверните стрелку или впишите градусы.", 13, C_DIM, true))
+	var hr := _field_row("heading", "", "°")
+	hr.get_child(0).queue_free()  # no prefix: the title is above
+	(hr.get_child(1) as Control).custom_minimum_size = Vector2(90, 40)
+	(hr.get_child(2) as Control).custom_minimum_size = Vector2(16, 0)
+	side.add_child(hr)
+	side.add_child(_label("0° → x,  90° ↑ y,\nпротив часовой", 12, C_DIM))
+	row.add_child(side)
+	comp_box.add_child(row)
+	_bind_instrument("heading", dial, 0)
 	comp_box.add_child(_field_row("dv", "Δv =", "м/с"))
-	comp_box.add_child(_label("Курс: 0° — вправо (→), 90° — вверх (↑), против часовой.", 13, C_DIM, true))
+	comp_box.add_child(_slider("dv", 0.0, fuel, 0.5, 0.1, 0.01, 0.05, 2, "м/с"))
 	for k in ["heading", "dv"]:
 		var le: LineEdit = fields[k]
 		le.text_changed.connect(_on_maneuver_text)
 	var b := _button("ЗАПУСК ДВИГАТЕЛЕЙ", _submit_current, 19)
 	b.add_theme_color_override("font_color", C_ALARM)
 	comp_box.add_child(b)
+
+
+## Instrument scale bound to an input field: moving one moves the other.
+func _slider(name: String, lo: float, hi: float, major: float, minor: float, step: float, drag_step: float, dec: int, unit: String) -> Control:
+	var sl := InstrumentSlider.new()
+	sl.min_value = lo
+	sl.max_value = hi
+	sl.major = major
+	sl.minor = minor
+	sl.step = step
+	sl.drag_step = drag_step
+	sl.decimals = dec
+	sl.unit = unit
+	sl.num_font = font_mono
+	sl.value = 0.0
+	_bind_instrument(name, sl, dec)
+	return sl
+
+
+func _bind_instrument(name: String, ctl: Control, dec: int) -> void:
+	instruments[name] = ctl
+	var le: LineEdit = fields[name]
+	if got.has(name):
+		ctl.call("set_value_no_signal", float(got[name]))
+		ctl.set("editable", false)
+	ctl.connect("value_changed", func(v: float) -> void:
+		le.text = _fmt(v, dec)
+		le.text_changed.emit(le.text)
+		if Time.get_ticks_msec() - _tick_ms > 70:
+			_tick_ms = Time.get_ticks_msec()
+			sfx.play("tick"))
+	le.text_changed.connect(func(_t: String) -> void:
+		var v = _val(name)
+		if v != null:
+			ctl.call("set_value_no_signal", float(v)))
 
 
 func _on_maneuver_text(_t: String) -> void:
@@ -453,6 +593,9 @@ func _accept(name: String, v: float) -> void:
 	if fields.has(name):
 		var le: LineEdit = fields[name]
 		le.editable = false
+	if instruments.has(name):
+		var ctl: Control = instruments[name]
+		ctl.set("editable", false)
 	_mark(name, true)
 
 
@@ -1112,11 +1255,73 @@ func _win() -> void:
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
+	row.add_child(_button("РАЗБОР РЕШЕНИЯ", _show_solution))
 	row.add_child(_button("ИГРАТЬ СНОВА", _new_game))
 	row.add_child(_button("В МЕНЮ", _show_menu))
 	v.add_child(row)
 	link.event("win", "Промах %d м, звёзд: %d из 3." % [int(round(float(burn.get("miss", 0.0)))), stars])
 	_show_dart_card(_flow)
+
+
+## "How we got the answer": each law of the mission with the numbers put into the formula.
+func _show_solution() -> void:
+	for c in overlay.get_children():
+		(c as CanvasItem).visible = false
+	var p := _anchored_panel(overlay, Vector2(940, 0), false)
+	p.name = "Solution"
+	var v := _vbox(5)
+	p.add_child(v)
+	v.add_child(_label("КАК ПОЛУЧИЛСЯ ОТВЕТ", 28, C_ACCENT, false, true))
+	v.add_child(_label("Четыре шага — четыре закона физики.", 15, C_DIM, false, true))
+	v.add_child(_sep())
+	var ma := roundf(float(got.get("mA", Mission.mass_t("A"))))  # tonnes, as the crew entered them
+	var mb := roundf(float(got.get("mB", Mission.mass_t("B"))))
+	var ra: float = Mission.AST["A"]["d"] / 2.0
+	var rb: float = Mission.AST["B"]["d"] / 2.0
+	var rho_a: float = Mission.material(Mission.AST["A"]["mat"])["rho"]
+	var rho_b: float = Mission.material(Mission.AST["B"]["mat"])["rho"]
+	var va := Mission.vel("A").length()
+	var vb := Mission.vel("B").length()
+	var px := ma * va
+	var py := mb * vb
+	var dvel := Vector2(px, py) / (ma + mb)
+	var course := Mission.heading_of(dvel)
+	var t_left: float = burn.get("t_left", Mission.MANEUVER_TIME)
+	var e0 := 0.5 * (ma * va * va + mb * vb * vb) * 1000.0
+	var e1 := 0.5 * (ma + mb) * dvel.length_squared() * 1000.0
+	var steps := [
+		["1 · МАССА", "m = ρ · V,   V = 4/3 · π · r³",
+			"m_A = %s кг/м³ · 4/3·π·(%s м)³ = %s т      m_B = %s кг/м³ · 4/3·π·(%s м)³ = %s т" % [
+				_fmt(rho_a), _fmt(ra), _fmt(ma), _fmt(rho_b), _fmt(rb), _fmt(mb)]],
+		["2 · ИМПУЛЬС — ВЕКТОР", "p = m · v   (по осям x и y)",
+			"p_x = m_A · v_A = %s т · %s м/с = %s т·м/с      p_y = m_B · v_B = %s т · %s м/с = %s т·м/с" % [
+				_fmt(ma), _fmt(va), _fmt(px), _fmt(mb), _fmt(vb), _fmt(py)]],
+		["3 · НЕУПРУГИЙ УДАР: ИМПУЛЬС СОХРАНЯЕТСЯ", "m_A·v_A + m_B·v_B = (m_A + m_B) · v",
+			"v_x = %s / %s = %s м/с      v_y = %s / %s = %s м/с      курс обломка: arctg(v_y / v_x) = %s°" % [
+				_fmt(px), _fmt(ma + mb), _fmt(dvel.x, 2), _fmt(py), _fmt(ma + mb), _fmt(dvel.y, 2), _fmt(course, 1)]],
+		["4 · МАНЁВР", "тяга перпендикулярно курсу обломка,   s = Δv · t",
+			"курс тяги = %s° + 90° ≈ %d°      Δv ≥ 60 м / %s с = %s м/с      у вас: %d°, %s м/с → промах %d м ✓" % [
+				_fmt(course, 1), int(round(course + 90.0)), _fmt(t_left, 1), _fmt(60.0 / maxf(t_left, 0.1), 2),
+				int(round(float(burn.get("heading", 0.0)))), _fmt(float(burn.get("dv", 0.0)), 2), int(round(float(burn.get("miss", 0.0))))]],
+	]
+	for st in steps:
+		v.add_child(_label(st[0], 16, C_GOLD))
+		var f := _label(st[1], 18, C_ACCENT)
+		f.add_theme_font_override("font", font_mono)
+		v.add_child(f)
+		v.add_child(_label(st[2], 15, C_TEXT, true))
+		v.add_child(_gap(2))
+	v.add_child(_sep())
+	v.add_child(_label("А энергия? До удара E = ½·m·v² = %s ГДж, после — %s ГДж: почти половина ушла в нагрев и разрушение. Поэтому удар неупругий, и считать можно только по импульсу." % [
+		_fmt(e0 / 1e9, 1), _fmt(e1 / 1e9, 1)], 15, C_DIM, true, true))
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(_button("НАЗАД", func() -> void:
+		p.queue_free()
+		for c in overlay.get_children():
+			if c != p:
+				(c as CanvasItem).visible = true))
+	v.add_child(row)
 
 
 ## "This is not science fiction": the real DART mission, shown after the win.
@@ -1125,6 +1330,8 @@ func _show_dart_card(my: int) -> void:
 	if my != _flow:
 		return
 	var p := PanelContainer.new()
+	if overlay.has_node("Solution"):
+		p.visible = false  # the breakdown is open; НАЗАД shows the card
 	p.position = Vector2(24, 24)
 	overlay.add_child(p)
 	var v := _vbox(6)
@@ -1193,6 +1400,16 @@ func _retry_maneuver() -> void:
 	space.set_exterior(false)
 	space.hit_sparks.emitting = false
 	_start_maneuver()
+
+
+func _input(event: InputEvent) -> void:
+	if not intro_on:
+		return
+	var skip: bool = (event is InputEventKey and event.pressed and not event.echo) or (event is InputEventMouseButton and event.pressed)
+	if skip:
+		get_viewport().set_input_as_handled()
+		_flow += 1  # stops the intro coroutine
+		_end_intro()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1375,6 +1592,7 @@ func _build_hud() -> void:
 
 func _show_menu() -> void:
 	state = State.MENU
+	intro_on = false
 	_flow += 1
 	_radio_gen += 1
 	hud.visible = false
@@ -1419,7 +1637,7 @@ func _show_menu() -> void:
 	box.add_child(_label("УЧЁНЫЙ — второй игрок: научный терминал на телефоне — справочник, плотности, калькулятор. Наведите камеру на QR-код справа: телефон будет на связи с кораблём.", 16, C_TEXT, true))
 	box.add_child(_label("Говорите вслух: теория у Учёного, практика — у Пилота.", 16, C_GOLD, true))
 	box.add_child(_gap(6))
-	box.add_child(_button("НАЧАТЬ МИССИЮ", _new_game))
+	box.add_child(_button("НАЧАТЬ МИССИЮ", _new_game.bind(true)))
 	box.add_child(_button("КАК ИГРАТЬ", _show_howto))
 	box.add_child(_button("ОТКРЫТЬ НАУЧНЫЙ ТЕРМИНАЛ", _open_terminal))
 	box.add_child(_button("ВЫХОД", get_tree().quit))
@@ -2035,7 +2253,7 @@ func _take_shot() -> void:
 			t_ab = 200.0
 			_cinematic()
 			wait = {"cine_freeze": 3.9, "cine_par": 6.7, "cine_impact": 10.6}[shot_scene]
-		"replay", "win_dart":
+		"replay", "win_dart", "solution":
 			_new_game()
 			_debug_solve_until(4)
 			_start_maneuver()
@@ -2049,6 +2267,13 @@ func _take_shot() -> void:
 			else:
 				await _until(func() -> bool: return state == State.WIN, 60.0)
 				wait = 2.6
+				if shot_scene == "solution":
+					await get_tree().create_timer(1.0).timeout
+					_show_solution()
+					wait = 0.8
+		"intro1", "intro2", "intro3":
+			_new_game(true)
+			wait = {"intro1": 1.8, "intro2": 4.6, "intro3": 8.0}[shot_scene]
 		"menu":
 			wait = 2.0
 		"howto":
@@ -2106,10 +2331,19 @@ func _take_shot() -> void:
 			_start_maneuver()
 			if shot_scene == "s4_preview":
 				await get_tree().create_timer(0.5).timeout
-				(fields["heading"] as LineEdit).text = "126"
-				(fields["dv"] as LineEdit).text = "1,6"
-				_on_maneuver_text("")
+				for kv in [["heading", "126"], ["dv", "1,6"]]:
+					var le: LineEdit = fields[kv[0]]
+					le.text = kv[1]
+					le.text_changed.emit(le.text)
 			wait = 4.0
+		"s3_inst":
+			_new_game()
+			_debug_solve_until(3)
+			_start_scene(3)
+			await get_tree().create_timer(0.5).timeout
+			(instruments["vx"] as Control).call("_set_from_user", 8.65, 0.01)
+			(instruments["vy"] as Control).call("_set_from_user", -3.4, 0.01)
+			wait = 1.0
 		"burn", "win":
 			_new_game()
 			_debug_solve_until(4)

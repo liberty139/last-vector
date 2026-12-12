@@ -60,6 +60,7 @@ var tac_dist := 26.0
 var tac_height := 44.0
 var tac_angle := 0.0
 var tac_spin := 0.0
+var free_drift := Vector3.ZERO
 var ext_angle := 0.6
 var dodge_side := 1.0
 var ext_shift := 0.0       # sideways shift of the outside view, so menus do not cover the ship
@@ -740,6 +741,13 @@ func set_exterior(on: bool, mode: String = "orbit") -> void:
 		cam.make_current()
 
 
+## Fixed camera anywhere in the scene (cutscene shots); drift moves it slowly, in world units per second.
+func free_cam(pos: Vector3, look: Vector3, drift := Vector3.ZERO) -> void:
+	free_drift = drift
+	set_exterior(true, "free")
+	ext_cam.global_transform = Transform3D(Basis(), pos).looking_at(look, Vector3.UP)
+
+
 ## Camera above the radar plane looking down at `center` (the "hologram" view of the textbook drawing).
 func tactical(center: Vector3, dist: float = 26.0, height: float = 44.0, angle: float = 0.0, spin: float = 0.0) -> void:
 	tac_center = center
@@ -830,6 +838,10 @@ func _process(delta: float) -> void:
 
 func _update_ext_cam(delta: float) -> void:
 	var center := ship.position
+	if ext_mode == "free":
+		if delta > 0.0 and free_drift != Vector3.ZERO:
+			ext_cam.global_position += free_drift * delta
+		return  # placed by free_cam()
 	if ext_mode == "tactical":
 		tac_angle += delta * tac_spin if delta > 0.0 else 0.0
 		# from the side of the line centre → ship, so that the ship is on the right of the screen
